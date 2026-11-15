@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { computePentaProjectedUVs } from '../pentaTextureShader';
+import * as THREE from 'three';
+import {
+  computePentaProjectedUVs,
+  sampleTexturePixelRGB,
+  samplePentaTextureColor,
+  TexturePixelBuffer,
+  LoadedPentaTextures,
+} from '../pentaTextureShader';
 
 describe('pentaTextureShader 5-View Orthographic Registration', () => {
   const uMin = { x: -31.584, y: -47.398, z: -1.5 };
@@ -89,5 +96,64 @@ describe('pentaTextureShader 5-View Orthographic Registration', () => {
 
     expect(anteriorUV.uvLeft.u).toBeCloseTo(rects.left.x, 4);
     expect(posteriorUV.uvLeft.u).toBeCloseTo(rects.left.y, 4);
+  });
+
+  it('samples pixel colors accurately from a TexturePixelBuffer', () => {
+    // 2x2 test image:
+    // row 0 (top, v=1.0): [red, green]
+    // row 1 (bottom, v=0.0): [blue, white]
+    const data = new Uint8ClampedArray([
+      255, 0, 0, 255,     0, 255, 0, 255,
+      0, 0, 255, 255,     255, 255, 255, 255,
+    ]);
+    const buffer: TexturePixelBuffer = { width: 2, height: 2, data };
+
+    // In WebGL, v=1.0 is top (row 0), v=0.0 is bottom (row 1)
+    const topLeft = sampleTexturePixelRGB(buffer, 0.0, 1.0);
+    const topRight = sampleTexturePixelRGB(buffer, 1.0, 1.0);
+    const bottomLeft = sampleTexturePixelRGB(buffer, 0.0, 0.0);
+    const bottomRight = sampleTexturePixelRGB(buffer, 1.0, 0.0);
+
+    expect(topLeft).toEqual([1.0, 0.0, 0.0]); // red
+    expect(topRight).toEqual([0.0, 1.0, 0.0]); // green
+    expect(bottomLeft).toEqual([0.0, 0.0, 1.0]); // blue
+    expect(bottomRight).toEqual([1.0, 1.0, 1.0]); // white
+  });
+
+  it('samples 3D projected clinical photo color via samplePentaTextureColor', () => {
+    // Test upper texture buffer filled with ivory tooth enamel color (RGB: 240, 235, 220)
+    const w = 4;
+    const h = 4;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      data[i * 4] = 240;
+      data[i * 4 + 1] = 235;
+      data[i * 4 + 2] = 220;
+      data[i * 4 + 3] = 255;
+    }
+
+    const mockTextures: LoadedPentaTextures = {
+      pixelBuffers: {
+        upper: { width: w, height: h, data },
+      },
+      rects: {
+        front: new THREE.Vector4(0, 1, 0, 1),
+        upper: new THREE.Vector4(0, 1, 0, 1),
+        lower: new THREE.Vector4(0, 1, 0, 1),
+        right: new THREE.Vector4(0, 1, 0, 1),
+        left: new THREE.Vector4(0, 1, 0, 1),
+      },
+    };
+
+    const sampled = samplePentaTextureColor(
+      mockTextures,
+      { x: 0, y: -45, z: 2 },
+      true
+    );
+
+    expect(sampled).toBeDefined();
+    expect(sampled![0]).toBeCloseTo(240 / 255, 2);
+    expect(sampled![1]).toBeCloseTo(235 / 255, 2);
+    expect(sampled![2]).toBeCloseTo(220 / 255, 2);
   });
 });

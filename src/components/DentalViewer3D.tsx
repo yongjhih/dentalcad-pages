@@ -36,6 +36,7 @@ import {
   LoadedPentaTextures,
   loadPentaViewTextures,
   createPentaTexturedMaterial,
+  samplePentaTextureColor,
 } from '../utils/pentaTextureShader';
 import {
   computeMandibularKinematics,
@@ -866,6 +867,10 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
     currentKinematics,
     createDentalMaterial,
     onSegmentedTeethComputed,
+    pentaTextures: pentaTexturesRef.current,
+    upperBox: upperBoxRef.current,
+    lowerBox: lowerBoxRef.current,
+    combinedBox: combinedBoxRef.current,
   });
 
   // Register binary STL exporter for edited Upper / Lower arches
@@ -1570,12 +1575,38 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
         const localVec = hit.point.clone();
         hit.object.worldToLocal(localVec);
 
+        let hitColor: { r: number; g: number; b: number } | null = null;
+        if (pentaTexturesRef.current) {
+          const sampled = samplePentaTextureColor(
+            pentaTexturesRef.current,
+            localVec,
+            isUpper,
+            isUpper ? upperBoxRef.current : lowerBoxRef.current,
+            combinedBoxRef.current
+          );
+          if (sampled) {
+            hitColor = { r: sampled[0], g: sampled[1], b: sampled[2] };
+          }
+        }
+        if (!hitColor && hit.face) {
+          const geom = (hit.object as THREE.Mesh).geometry;
+          const colAttr = geom?.getAttribute('color');
+          if (colAttr) {
+            hitColor = {
+              r: colAttr.getX(hit.face.a),
+              g: colAttr.getY(hit.face.a),
+              b: colAttr.getZ(hit.face.a),
+            };
+          }
+        }
+
         const picked = identifyToothAtPoint3D(
           { x: localVec.x, y: localVec.y, z: localVec.z },
           isUpper,
           segmentedTeeth,
           modelEdit.placedTeeth,
-          modelEdit.nativeEdits
+          modelEdit.nativeEdits,
+          hitColor
         );
 
         if (picked) {

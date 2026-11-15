@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createProceduralDentalArchGeometry } from '../utils/proceduralArch';
 import { ModelEditSettings } from '../types/dental';
+import * as THREE from 'three';
 import {
   segmentArchGeometryTeeth,
   identifyToothAtPoint3D,
@@ -21,7 +22,9 @@ import {
   autoAddMatchingTooth,
   copySelectedTooth,
   pasteToothFromClipboard,
+  computeEnamelProbability,
 } from '../utils/modelEditor';
+import { LoadedPentaTextures } from '../utils/pentaTextureShader';
 
 describe('3D Dental Model & Tooth Editor Engine (modelEditor.ts)', () => {
   it('automatically segments all 14 maxillary and 14 mandibular FDI teeth with calibrated 3D centers', () => {
@@ -488,5 +491,103 @@ describe('3D Dental Model & Tooth Editor Engine (modelEditor.ts)', () => {
 
     expect(gingivaWithOvate).toBeDefined();
     expect(gingivaWithOvate.attributes.position.count).toBe(lowerGeom.attributes.position.count);
+  });
+
+  it('computes optical enamel probability differentiating tooth enamel from gingival mucosa and void', () => {
+    // 1. Tooth enamel colors (pearl white, ivory, natural warm enamel)
+    const pearlWhite = computeEnamelProbability(0.95, 0.94, 0.90);
+    const naturalIvory = computeEnamelProbability(0.88, 0.85, 0.78);
+    const brightEnamel = computeEnamelProbability(0.92, 0.92, 0.88);
+
+    expect(pearlWhite).toBeGreaterThan(0.60);
+    expect(naturalIvory).toBeGreaterThan(0.50);
+    expect(brightEnamel).toBeGreaterThan(0.60);
+
+    // 2. Gingival mucosal colors (coral pink, deep reddish margin, sulcus)
+    const coralPink = computeEnamelProbability(0.88, 0.42, 0.52);
+    const deepRedMucosa = computeEnamelProbability(0.75, 0.25, 0.30);
+
+    expect(coralPink).toBeLessThan(0.10);
+    expect(deepRedMucosa).toBeLessThan(0.10);
+
+    // 3. Dark oral cavity background / intraoral shadow
+    const darkShadow = computeEnamelProbability(0.12, 0.10, 0.10);
+    expect(darkShadow).toBe(0.0);
+  });
+
+  it('uses texture/color hit info in identifyToothAtPoint3D to differentiate enamel clicks from gingiva clicks', () => {
+    const upperGeom = createProceduralDentalArchGeometry(true);
+    const upperTeeth = segmentArchGeometryTeeth(upperGeom, true);
+    const tooth11 = upperTeeth.find((t) => t.fdi === 11)!;
+
+    // Point near facial/buccal cervical border of tooth 11
+    const borderPoint = {
+      x: tooth11.center.x,
+      y: tooth11.center.y - tooth11.radiusXY.ry * 0.92,
+      z: tooth11.zOcclusal + 1.2,
+    };
+
+    // A. Click with white tooth enamel color -> confidently picks tooth 11
+    const hitWithEnamel = identifyToothAtPoint3D(
+      borderPoint,
+      true,
+      upperTeeth,
+      [],
+      {},
+      { r: 0.92, g: 0.91, b: 0.86 }
+    );
+    expect(hitWithEnamel).toEqual({ kind: 'native', fdi: 11 });
+
+    // B. Click with red gingival mucosal color -> rejected from selecting tooth 11
+    const hitWithGingiva = identifyToothAtPoint3D(
+      borderPoint,
+      true,
+      upperTeeth,
+      [],
+      {},
+      { r: 0.86, g: 0.38, b: 0.48 }
+    );
+    expect(hitWithGingiva).toBeNull();
+  });
+
+  it('samples patient clinical photo colors directly onto extracted tooth crown object vertices', () => {
+    const upperGeom = createProceduralDentalArchGeometry(true);
+    const upperTeeth = segmentArchGeometryTeeth(upperGeom, true);
+    const tooth21 = upperTeeth.find((t) => t.fdi === 21)!;
+
+    // Mock pentaTextures with distinctive turquoise-tinted enamel test color (RGB: 180, 240, 230)
+    const w = 4;
+    const h = 4;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      data[i * 4] = 180;
+      data[i * 4 + 1] = 240;
+      data[i * 4 + 2] = 230;
+      data[i * 4 + 3] = 255;
+    }
+
+    const mockTextures: LoadedPentaTextures = {
+      pixelBuffers: {
+        upper: { width: w, height: h, data },
+      },
+      rects: {
+        front: new THREE.Vector4(0, 1, 0, 1),
+        upper: new THREE.Vector4(0, 1, 0, 1),
+        lower: new THREE.Vector4(0, 1, 0, 1),
+        right: new THREE.Vector4(0, 1, 0, 1),
+        left: new THREE.Vector4(0, 1, 0, 1),
+      },
+    };
+
+    const crown21 = extractToothCrownGeometry(upperGeom, tooth21, {
+      pentaTextures: mockTextures,
+    });
+
+    const colAttr = crown21.getAttribute('color');
+    expect(colAttr).toBeDefined();
+    // Vertex 0 should have sampled the clinical photo color
+    expect(colAttr.getX(0)).toBeCloseTo(180 / 255, 1);
+    expect(colAttr.getY(0)).toBeCloseTo(240 / 255, 1);
+    expect(colAttr.getZ(0)).toBeCloseTo(230 / 255, 1);
   });
 });

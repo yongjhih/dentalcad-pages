@@ -11,6 +11,46 @@ import {
   SelectedToothTarget,
   ToothMorphologyType,
 } from '../types/dental';
+import {
+  LoadedPentaTextures,
+  samplePentaTextureColor,
+} from './pentaTextureShader';
+
+export interface SegmentArchOptions {
+  pentaTextures?: LoadedPentaTextures | null;
+  archBox?: THREE.Box3 | null;
+  combinedBox?: THREE.Box3 | null;
+}
+
+/**
+ * Optical tooth enamel probability (0.0 to 1.0) given an RGB color [0..1].
+ * Distinguishes white/ivory enamel crowns from pink/red gingival mucosa,
+ * dark buccal shadows, oral cavity black backgrounds, or scan artifacts.
+ */
+export function computeEnamelProbability(r: number, g: number, b: number): number {
+  const L = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (L < 0.20) return 0.0; // Dark shadow or oral cavity background
+  if (L > 0.985 && r > 0.98 && g > 0.98 && b > 0.98) return 0.0; // Overexposed white background
+
+  // Redness dominance: in oral gingiva, Red strongly outstrips Green & Blue
+  const redness = r - (g + b) * 0.5;
+  if (redness > 0.16) {
+    return Math.max(0, 1.0 - (redness - 0.12) / 0.10);
+  }
+
+  // Chromatic neutrality (whiteness/ivory):
+  const maxDiff = Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
+  const neutrality = Math.max(0, 1.0 - maxDiff * 2.2);
+
+  const lumFactor = Math.max(0, Math.min(1.0, (L - 0.32) / 0.32));
+  let naturalTintBonus = 1.0;
+  if (r >= g && g >= b && r - b < 0.25) {
+    naturalTintBonus = 1.15;
+  }
+
+  const score = lumFactor * neutrality * naturalTintBonus * Math.max(0, 1.0 - Math.max(0, redness) * 4.0);
+  return Math.max(0, Math.min(1.0, score));
+}
 
 export const DEFAULT_MODEL_EDIT_SETTINGS: ModelEditSettings = {
   enabled: false,
@@ -544,13 +584,15 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
  */
 export function segmentArchGeometryTeeth(
   geom: THREE.BufferGeometry | null | undefined,
-  isUpper: boolean
+  isUpper: boolean,
+  options?: SegmentArchOptions
 ): SegmentedToothInfo[] {
   const seeds = FDI_ARCH_SEEDS.filter((s) => s.isUpper === isUpper);
   const posAttr = geom?.getAttribute('position');
   const origPos =
     (geom?.userData?.origEditPos as Float32Array | undefined) ||
     (posAttr?.array as ArrayLike<number> | undefined);
+  const origColAttr = geom?.getAttribute('color') as THREE.BufferAttribute | undefined;
 
   // Default arch dimensions matching standard dental anatomy
   const defaultHalfWidth = isUpper ? 29.5 : 27.5;
@@ -659,12 +701,15 @@ export function segmentArchGeometryTeeth(
         const verticalRelief = Math.abs(baseZ - peakZ);
         // Coronal horizon check: tooth cusp peak must be near occlusal plane (not recessed into healed ridge)
         const isCoronalPeak = isUpper ? peakZ <= meshMinZ + 2.9 : peakZ >= meshMaxZ - 3.2;
-        // Cusp table vertices: within 1.5mm of peak
-        const zThreshold = isUpper ? peakZ + 1.5 : peakZ - 1.5;
+        // Cusp table vertices: within 1.6mm of peak
+        const zThreshold = isUpper ? peakZ + 1.6 : peakZ - 1.6;
 
         let cuspSumX = 0;
         let cuspSumY = 0;
+        let cuspSumW = 0;
         let cuspCount = 0;
+        let enamelHits = 0;
+        let sampledColorCount = 0;
 
         for (let i = 0; i < count; i += stride) {
           const idx = i * 3;
@@ -674,19 +719,52 @@ export function segmentArchGeometryTeeth(
             const vz = origPos[idx + 2];
             const isCusp = isUpper ? vz <= zThreshold : vz >= zThreshold;
             if (isCusp) {
-              cuspSumX += vx;
-              cuspSumY += vy;
+              let enamelProb = 0.65;
+              if (origColAttr && origColAttr.array.length === count * 3) {
+                enamelProb = computeEnamelProbability(
+                  origColAttr.getX(i),
+                  origColAttr.getY(i),
+                  origColAttr.getZ(i)
+                );
+                sampledColorCount++;
+                if (enamelProb > 0.35) enamelHits++;
+              } else if (options?.pentaTextures) {
+                const sampled = samplePentaTextureColor(
+                  options.pentaTextures,
+                  { x: vx, y: vy, z: vz },
+                  isUpper,
+                  options.archBox || undefined,
+                  options.combinedBox || undefined
+                );
+                if (sampled) {
+                  enamelProb = computeEnamelProbability(sampled[0], sampled[1], sampled[2]);
+                  sampledColorCount++;
+                  if (enamelProb > 0.35) enamelHits++;
+                }
+              }
+
+              // Optical enamel weighting: Enamel pulls the centroid directly to the true visual crown center,
+              // while red gingiva or papillae receives minimal weight.
+              const zWeight = Math.max(0.15, 1.0 - Math.abs(vz - peakZ) / 2.2);
+              const w = zWeight * (0.2 + 0.8 * enamelProb);
+
+              cuspSumX += vx * w;
+              cuspSumY += vy * w;
+              cuspSumW += w;
               cuspCount++;
             }
           }
         }
 
-        const candidateCentroidX = cuspCount > 0 ? cuspSumX / cuspCount : cx;
-        const candidateCentroidY = cuspCount > 0 ? cuspSumY / cuspCount : cy;
+        const candidateCentroidX = cuspSumW > 0 ? cuspSumX / cuspSumW : (cuspCount > 0 ? cuspSumX / cuspCount : cx);
+        const candidateCentroidY = cuspSumW > 0 ? cuspSumY / cuspSumW : (cuspCount > 0 ? cuspSumY / cuspCount : cy);
         const drift = Math.hypot(candidateCentroidX - cx, candidateCentroidY - cy);
 
+        // If color/texture is active, true teeth must show clear enamel presence (not pure red mucosa)
+        const hasEnamelEvidence = sampledColorCount === 0 || enamelHits >= 2;
+
         // A true present tooth must have cusps in the coronal horizon, relief > 3.0mm, and not drifted beyond search radius
-        if (isCoronalPeak && cuspCount >= 4 && verticalRelief >= 3.0 && drift < 6.5) {
+        if (isCoronalPeak && cuspCount >= 4 && verticalRelief >= 3.0 && drift < 6.5 && hasEnamelEvidence) {
           cx = candidateCentroidX;
           cy = candidateCentroidY;
           zOcclusal = Number(peakZ.toFixed(2));
@@ -740,7 +818,8 @@ export function identifyToothAtPoint3D(
   isUpper: boolean,
   segmentedTeeth: SegmentedToothInfo[],
   placedTeeth: PlacedLibraryTooth[] = [],
-  nativeEdits: Record<number, NativeToothEditOperation> = {}
+  nativeEdits: Record<number, NativeToothEditOperation> = {},
+  hitColor?: { r: number; g: number; b: number } | null
 ): SelectedToothTarget | null {
   // 1. Check placed library/pasted teeth on this arch first
   let bestPlacedId: string | null = null;
@@ -763,9 +842,23 @@ export function identifyToothAtPoint3D(
     return { kind: 'placed', placedId: bestPlacedId };
   }
 
-  // 2. Check native FDI teeth on this arch (using oriented dental arch ellipse & 3D Z occlusal-cervical bounds)
+  // 2. Optical enamel check at hit point:
+  // If user clicked on red gingival mucosa / deep sulcus, require strict proximity
+  // so clicks on gingiva or palate don't misselect a tooth.
+  // If user clicked on white enamel, reward tooth candidates encompassing that point!
+  let maxScoreThreshold = 2.4;
+  if (hitColor) {
+    const enamelProb = computeEnamelProbability(hitColor.r, hitColor.g, hitColor.b);
+    if (enamelProb < 0.18) {
+      maxScoreThreshold = 0.70; // Strict: only select if clicked right inside the tooth center
+    } else if (enamelProb > 0.45) {
+      maxScoreThreshold = 2.75; // Confident enamel hit
+    }
+  }
+
+  // 3. Check native FDI teeth on this arch (using oriented dental arch ellipse & 3D Z occlusal-cervical bounds)
   let bestFdi: FdiToothNumber | null = null;
-  let bestScore = 2.4;
+  let bestScore = maxScoreThreshold;
 
   for (const t of segmentedTeeth) {
     if (t.isUpper !== isUpper) continue;
@@ -812,7 +905,8 @@ export function identifyToothAtPoint3D(
  */
 export function extractToothCrownGeometry(
   sourceGeom: THREE.BufferGeometry | null | undefined,
-  tooth: SegmentedToothInfo
+  tooth: SegmentedToothInfo,
+  options?: SegmentArchOptions
 ): THREE.BufferGeometry {
   if (!sourceGeom) {
     return createLibraryToothGeometry(tooth.morphology, tooth.isUpper);
@@ -866,7 +960,43 @@ export function extractToothCrownGeometry(
     const dy = my - cy;
     const u = (dx * cosA + dy * sinA) / rx;
     const v = (-dx * sinA + dy * cosA) / ry;
-    if (u * u + v * v > 1.15) return;
+    if (u * u + v * v > 1.18) return;
+
+    // Check optical enamel / gingival color if available
+    let triangleColor: [number, number, number] | null = null;
+    let isGingivalTissue = false;
+
+    if (origColAttr && origColAttr.array.length >= 3) {
+      triangleColor = [
+        origColAttr.getX(i0),
+        origColAttr.getY(i0),
+        origColAttr.getZ(i0),
+      ];
+      const pEnamel = computeEnamelProbability(triangleColor[0], triangleColor[1], triangleColor[2]);
+      if (pEnamel < 0.15 && (triangleColor[0] - (triangleColor[1] + triangleColor[2]) * 0.5) > 0.18) {
+        isGingivalTissue = true;
+      }
+    } else if (options?.pentaTextures) {
+      triangleColor = samplePentaTextureColor(
+        options.pentaTextures,
+        { x: mx, y: my, z: mz },
+        isUpper,
+        options.archBox || undefined,
+        options.combinedBox || undefined
+      );
+      if (triangleColor) {
+        const pEnamel = computeEnamelProbability(triangleColor[0], triangleColor[1], triangleColor[2]);
+        if (pEnamel < 0.15 && (triangleColor[0] - (triangleColor[1] + triangleColor[2]) * 0.5) > 0.18) {
+          isGingivalTissue = true;
+        }
+      }
+    }
+
+    // Cervical cutoff: Scalloped boundary guided by texture/color
+    // If optical color confirms it is red gingival tissue near the collar, exclude from crown object!
+    if (isGingivalTissue && (u * u + v * v > 0.55 || (isUpper ? mz > tooth.zCervical - 1.2 : mz < tooth.zCervical + 1.2))) {
+      return;
+    }
 
     if (isUpper ? mz > zCerv : mz < zCerv) return;
 
@@ -877,7 +1007,23 @@ export function extractToothCrownGeometry(
       v2.x - cx, v2.y - cy, v2.z - cz
     );
 
-    if (origColAttr) {
+    if (options?.pentaTextures) {
+      // Sample patient's clinical photo colors directly onto the extracted tooth crown vertices!
+      const c0 = samplePentaTextureColor(options.pentaTextures, v0, isUpper, options.archBox || undefined, options.combinedBox || undefined);
+      const c1 = samplePentaTextureColor(options.pentaTextures, v1, isUpper, options.archBox || undefined, options.combinedBox || undefined);
+      const c2 = samplePentaTextureColor(options.pentaTextures, v2, isUpper, options.archBox || undefined, options.combinedBox || undefined);
+      if (c0 && c1 && c2) {
+        triColors.push(c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c2[0], c2[1], c2[2]);
+      } else if (origColAttr) {
+        triColors.push(
+          origColAttr.getX(i0), origColAttr.getY(i0), origColAttr.getZ(i0),
+          origColAttr.getX(i1), origColAttr.getY(i1), origColAttr.getZ(i1),
+          origColAttr.getX(i2), origColAttr.getY(i2), origColAttr.getZ(i2)
+        );
+      } else {
+        triColors.push(0.95, 0.94, 0.90, 0.95, 0.94, 0.90, 0.95, 0.94, 0.90);
+      }
+    } else if (origColAttr) {
       triColors.push(
         origColAttr.getX(i0), origColAttr.getY(i0), origColAttr.getZ(i0),
         origColAttr.getX(i1), origColAttr.getY(i1), origColAttr.getZ(i1),
@@ -991,7 +1137,8 @@ export function createGingivaBaseGeometry(
   isUpper: boolean,
   nativeEdits?: Record<number, NativeToothEditOperation>,
   forceAllRecessed?: boolean,
-  placedTeeth?: PlacedLibraryTooth[]
+  placedTeeth?: PlacedLibraryTooth[],
+  options?: SegmentArchOptions
 ): THREE.BufferGeometry {
   const geom = sourceGeom.clone();
   const posAttr = geom.getAttribute('position') as THREE.BufferAttribute;
@@ -1138,19 +1285,58 @@ export function createGingivaBaseGeometry(
 
       if (maxRecessWeight > 0.01) {
         const origZ = origPos[idx + 2];
+        let effectiveRecessWeight = maxRecessWeight;
+
+        // Texture-guided socket healing:
+        // When photo textures or vertex colors are available, vertices that are already red gingiva
+        // (vertEnamelProb < 0.20) are natural gingiva and MUST NOT be recessed.
+        // Only white enamel crown vertices protruding beyond the healed ridge are recessed.
+        if ((origColAttr && origColAttr.array.length === count * 3) || options?.pentaTextures) {
+          let vertEnamelProb = 0.85;
+          if (origColAttr && origColAttr.array.length === count * 3) {
+            vertEnamelProb = computeEnamelProbability(col[idx], col[idx + 1], col[idx + 2]);
+          } else if (options?.pentaTextures) {
+            const sampled = samplePentaTextureColor(
+              options.pentaTextures,
+              { x, y, z: origZ },
+              isUpper,
+              options.archBox || undefined,
+              options.combinedBox || undefined
+            );
+            if (sampled) {
+              vertEnamelProb = computeEnamelProbability(sampled[0], sampled[1], sampled[2]);
+            }
+          }
+          effectiveRecessWeight = maxRecessWeight * Math.max(0.12, vertEnamelProb);
+        }
+
         // ONLY recess vertices that PROTRUDE CORONALLY beyond the healed alveolar ridge!
         // Buccal and lingual gingival walls below the crest line MUST NEVER be depressed or hollowed out!
         const protrusion = isUpper ? targetRidgeZ - origZ : origZ - targetRidgeZ;
         if (protrusion > 0) {
-          z = z + (isUpper ? protrusion : -protrusion) * maxRecessWeight * 0.96;
+          z = z + (isUpper ? protrusion : -protrusion) * effectiveRecessWeight * 0.96;
 
           // Oral mucosal coral pink color for healed/exposed alveolar ridge
           const mucosalR = 0.933;
           const mucosalG = 0.450;
           const mucosalB = 0.540;
-          col[idx] = col[idx] * (1 - maxRecessWeight) + mucosalR * maxRecessWeight;
-          col[idx + 1] = col[idx + 1] * (1 - maxRecessWeight) + mucosalG * maxRecessWeight;
-          col[idx + 2] = col[idx + 2] * (1 - maxRecessWeight) + mucosalB * maxRecessWeight;
+          col[idx] = col[idx] * (1 - effectiveRecessWeight) + mucosalR * effectiveRecessWeight;
+          col[idx + 1] = col[idx + 1] * (1 - effectiveRecessWeight) + mucosalG * effectiveRecessWeight;
+          col[idx + 2] = col[idx + 2] * (1 - effectiveRecessWeight) + mucosalB * effectiveRecessWeight;
+        }
+      } else if (options?.pentaTextures && !origColAttr) {
+        // Project clinical photo colors onto non-recessed gingival tissue when vertex colors are absent
+        const sampled = samplePentaTextureColor(
+          options.pentaTextures,
+          { x, y, z },
+          isUpper,
+          options.archBox || undefined,
+          options.combinedBox || undefined
+        );
+        if (sampled) {
+          col[idx] = sampled[0];
+          col[idx + 1] = sampled[1];
+          col[idx + 2] = sampled[2];
         }
       }
 
@@ -1173,8 +1359,6 @@ export function createGingivaBaseGeometry(
           const dist = Math.sqrt(dist2);
           // Cervical CEJ height of the placed tooth in world coordinates
           const placedCejZ = p.position.z + (isUpper ? 1.73 : -1.73) * p.scale;
-          // Apical emergence base height of the placed tooth in world coordinates
-          const placedBaseZ = p.position.z + (isUpper ? 2.40 : -2.40) * p.scale;
 
           const phi = Math.atan2(v, u); // Local angle: +v is mesial, +u is buccal
 

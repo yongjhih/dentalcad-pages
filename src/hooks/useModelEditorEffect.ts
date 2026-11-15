@@ -5,6 +5,7 @@ import {
   SegmentedToothInfo,
 } from '../types/dental';
 import { MandibularKinematicsResult } from '../utils/articulatorKinematics';
+import { LoadedPentaTextures } from '../utils/pentaTextureShader';
 import {
   DEFAULT_MODEL_EDIT_SETTINGS,
   segmentArchGeometryTeeth,
@@ -12,6 +13,7 @@ import {
   extractToothCrownGeometry,
   createGingivaBaseGeometry,
   createLibraryToothGeometry,
+  SegmentArchOptions,
 } from '../utils/modelEditor';
 
 export interface UseModelEditorEffectParams {
@@ -29,6 +31,10 @@ export interface UseModelEditorEffectParams {
   currentKinematics: MandibularKinematicsResult;
   createDentalMaterial: (isUpper: boolean, geometry?: THREE.BufferGeometry) => THREE.Material;
   onSegmentedTeethComputed?: (teeth: SegmentedToothInfo[]) => void;
+  pentaTextures?: LoadedPentaTextures | null;
+  upperBox?: THREE.Box3 | null;
+  lowerBox?: THREE.Box3 | null;
+  combinedBox?: THREE.Box3 | null;
 }
 
 export function useModelEditorEffect({
@@ -45,6 +51,10 @@ export function useModelEditorEffect({
   currentKinematics,
   createDentalMaterial,
   onSegmentedTeethComputed,
+  pentaTextures,
+  upperBox,
+  lowerBox,
+  combinedBox,
 }: UseModelEditorEffectParams): SegmentedToothInfo[] {
   const [segmentedTeeth, setSegmentedTeeth] = useState<SegmentedToothInfo[]>([]);
   const modelEdit = settings.modelEdit || DEFAULT_MODEL_EDIT_SETTINGS;
@@ -55,6 +65,20 @@ export function useModelEditorEffect({
   const upperGingivaBaseCacheRef = useRef<THREE.BufferGeometry | null>(null);
   const lowerGingivaBaseCacheRef = useRef<THREE.BufferGeometry | null>(null);
 
+  const upperOptsRef = useRef<SegmentArchOptions>({});
+  upperOptsRef.current = {
+    pentaTextures,
+    archBox: upperBox || null,
+    combinedBox: combinedBox || null,
+  };
+
+  const lowerOptsRef = useRef<SegmentArchOptions>({});
+  lowerOptsRef.current = {
+    pentaTextures,
+    archBox: lowerBox || null,
+    combinedBox: combinedBox || null,
+  };
+
   // 1. Automatically segment 28 FDI teeth across Upper & Lower arches when STL meshes are ready
   useEffect(() => {
     if (!mapsReady) return;
@@ -62,7 +86,7 @@ export function useModelEditorEffect({
     const lowerGeom = lowerMeshRef.current?.geometry;
     if (!upperGeom || !lowerGeom) return;
 
-    // Reset caches on fresh mesh load
+    // Reset caches on fresh mesh load or new texture data
     upperCrownCacheRef.current.clear();
     lowerCrownCacheRef.current.clear();
     upperGingivaBaseCacheRef.current = null;
@@ -71,12 +95,21 @@ export function useModelEditorEffect({
     restoreNativeGeometryBeforeEdits(upperGeom);
     restoreNativeGeometryBeforeEdits(lowerGeom);
 
-    const upperTeeth = segmentArchGeometryTeeth(upperGeom, true);
-    const lowerTeeth = segmentArchGeometryTeeth(lowerGeom, false);
+    const upperTeeth = segmentArchGeometryTeeth(upperGeom, true, upperOptsRef.current);
+    const lowerTeeth = segmentArchGeometryTeeth(lowerGeom, false, lowerOptsRef.current);
     const allTeeth = [...upperTeeth, ...lowerTeeth];
     setSegmentedTeeth(allTeeth);
     onSegmentedTeethComputed?.(allTeeth);
-  }, [mapsReady, upperMeshRef, lowerMeshRef, onSegmentedTeethComputed]);
+  }, [
+    mapsReady,
+    upperMeshRef,
+    lowerMeshRef,
+    onSegmentedTeethComputed,
+    pentaTextures,
+    upperBox,
+    lowerBox,
+    combinedBox,
+  ]);
 
   // 2. Build and update Discrete Native Tooth Objects & Gingiva Base Mesh
   useEffect(() => {
@@ -116,7 +149,8 @@ export function useModelEditorEffect({
       true,
       modelEdit.nativeEdits,
       forceAllRecessed,
-      modelEdit.placedTeeth
+      modelEdit.placedTeeth,
+      upperOptsRef.current
     );
     const gingivaLower = createGingivaBaseGeometry(
       lowerMesh.geometry,
@@ -124,7 +158,8 @@ export function useModelEditorEffect({
       false,
       modelEdit.nativeEdits,
       forceAllRecessed,
-      modelEdit.placedTeeth
+      modelEdit.placedTeeth,
+      lowerOptsRef.current
     );
 
     const showGingiva = modelEdit.showGingivaBase !== false;
@@ -166,8 +201,12 @@ export function useModelEditorEffect({
       for (const t of archTeeth) {
         let crownGeom = cache.get(t.fdi);
         if (!crownGeom && origGeom) {
-          // Extract the exact anatomical tooth crown from the original scan model
-          crownGeom = extractToothCrownGeometry(origGeom, t);
+          // Extract the exact anatomical tooth crown from the original scan model with texture guidance
+          crownGeom = extractToothCrownGeometry(
+            origGeom,
+            t,
+            isUpper ? upperOptsRef.current : lowerOptsRef.current
+          );
           cache.set(t.fdi, crownGeom);
         }
         if (!crownGeom) continue;

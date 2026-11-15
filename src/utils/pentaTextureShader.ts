@@ -1,12 +1,25 @@
 import * as THREE from 'three';
 import { ClinicalPhoto } from '../types/dental';
 
+export interface TexturePixelBuffer {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
+
 export interface LoadedPentaTextures {
   front?: THREE.Texture;
   upper?: THREE.Texture;
   lower?: THREE.Texture;
   right?: THREE.Texture;
   left?: THREE.Texture;
+  pixelBuffers: {
+    front?: TexturePixelBuffer;
+    upper?: TexturePixelBuffer;
+    lower?: TexturePixelBuffer;
+    right?: TexturePixelBuffer;
+    left?: TexturePixelBuffer;
+  };
   rects: {
     front: THREE.Vector4;
     upper: THREE.Vector4;
@@ -18,9 +31,13 @@ export interface LoadedPentaTextures {
 
 /**
  * Scan an image on an offscreen canvas to find the normalized WebGL UV bounding box
- * [uMin, uMax, vMin, vMax] of non-white pixels (the dental model silhouette).
+ * [uMin, uMax, vMin, vMax] of non-white pixels (the dental model silhouette)
+ * and optionally capture the raw pixel buffer for texture-guided 3D sampling.
  */
-export function computeImageContentUVRect(img: HTMLImageElement): THREE.Vector4 {
+export function computeImageContentInfo(img: HTMLImageElement): {
+  rect: THREE.Vector4;
+  pixelBuffer?: TexturePixelBuffer;
+} {
   try {
     const w = 480;
     const h = Math.max(1, Math.round((img.height / img.width) * w));
@@ -28,10 +45,11 @@ export function computeImageContentUVRect(img: HTMLImageElement): THREE.Vector4 
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return new THREE.Vector4(0.15, 0.85, 0.15, 0.85);
+    if (!ctx) return { rect: new THREE.Vector4(0.15, 0.85, 0.15, 0.85) };
 
     ctx.drawImage(img, 0, 0, w, h);
-    const { data } = ctx.getImageData(0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const { data } = imgData;
 
     let minX = w;
     let maxX = 0;
@@ -59,7 +77,10 @@ export function computeImageContentUVRect(img: HTMLImageElement): THREE.Vector4 
     }
 
     if (!found || maxX <= minX || maxY <= minY) {
-      return new THREE.Vector4(0.15, 0.85, 0.15, 0.85);
+      return {
+        rect: new THREE.Vector4(0.15, 0.85, 0.15, 0.85),
+        pixelBuffer: { width: w, height: h, data },
+      };
     }
 
     const uMin = minX / w;
@@ -68,15 +89,30 @@ export function computeImageContentUVRect(img: HTMLImageElement): THREE.Vector4 
     const vMin = 1.0 - maxY / h;
     const vMax = 1.0 - minY / h;
 
-    return new THREE.Vector4(uMin, uMax, vMin, vMax);
+    return {
+      rect: new THREE.Vector4(uMin, uMax, vMin, vMax),
+      pixelBuffer: { width: w, height: h, data },
+    };
   } catch {
-    return new THREE.Vector4(0.15, 0.85, 0.15, 0.85);
+    return { rect: new THREE.Vector4(0.15, 0.85, 0.15, 0.85) };
   }
+}
+
+/**
+ * Scan an image on an offscreen canvas to find the normalized WebGL UV bounding box
+ * [uMin, uMax, vMin, vMax] of non-white pixels (the dental model silhouette).
+ */
+export function computeImageContentUVRect(img: HTMLImageElement): THREE.Vector4 {
+  return computeImageContentInfo(img).rect;
 }
 
 function loadSingleTextureWithRect(
   url?: string
-): Promise<{ texture?: THREE.Texture; rect: THREE.Vector4 }> {
+): Promise<{
+  texture?: THREE.Texture;
+  rect: THREE.Vector4;
+  pixelBuffer?: TexturePixelBuffer;
+}> {
   if (!url) {
     return Promise.resolve({ rect: new THREE.Vector4(0, 1, 0, 1) });
   }
@@ -84,7 +120,7 @@ function loadSingleTextureWithRect(
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      const rect = computeImageContentUVRect(img);
+      const { rect, pixelBuffer } = computeImageContentInfo(img);
       const tex = new THREE.Texture(img);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.generateMipmaps = true;
@@ -93,7 +129,7 @@ function loadSingleTextureWithRect(
       tex.wrapS = THREE.ClampToEdgeWrapping;
       tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.needsUpdate = true;
-      resolve({ texture: tex, rect });
+      resolve({ texture: tex, rect, pixelBuffer });
     };
     img.onerror = () => {
       resolve({ rect: new THREE.Vector4(0, 1, 0, 1) });
@@ -124,6 +160,13 @@ export async function loadPentaViewTextures(
     lower: lowerRes.texture,
     right: rightRes.texture,
     left: leftRes.texture,
+    pixelBuffers: {
+      front: frontRes.pixelBuffer,
+      upper: upperRes.pixelBuffer,
+      lower: lowerRes.pixelBuffer,
+      right: rightRes.pixelBuffer,
+      left: leftRes.pixelBuffer,
+    },
     rects: {
       front: frontRes.rect,
       upper: upperRes.rect,
@@ -205,6 +248,130 @@ export function computePentaProjectedUVs(params: {
   };
 
   return { uvOcclusal, uvFront, uvRight, uvLeft };
+}
+
+/**
+ * Sample RGB color [0..1, 0..1, 0..1] at normalized WebGL UV coordinates (u, v) from a TexturePixelBuffer.
+ */
+export function sampleTexturePixelRGB(
+  buffer: TexturePixelBuffer | undefined,
+  u: number,
+  v: number
+): [number, number, number] | null {
+  if (!buffer || !buffer.data || buffer.width <= 0 || buffer.height <= 0) return null;
+  const clampedU = Math.max(0, Math.min(1, u));
+  const clampedV = Math.max(0, Math.min(1, v));
+  // In WebGL flipY = true: v=0 is bottom (y=h-1), v=1 is top (y=0)
+  const px = Math.min(buffer.width - 1, Math.max(0, Math.floor(clampedU * (buffer.width - 1))));
+  const py = Math.min(buffer.height - 1, Math.max(0, Math.floor((1.0 - clampedV) * (buffer.height - 1))));
+  const idx = (py * buffer.width + px) * 4;
+  const r = buffer.data[idx] / 255.0;
+  const g = buffer.data[idx + 1] / 255.0;
+  const b = buffer.data[idx + 2] / 255.0;
+  return [r, g, b];
+}
+
+/**
+ * Sample the projected clinical photo color at a 3D dental arch position P.
+ * Prioritizes the unobstructed occlusal view for tooth occlusal/crown anatomy,
+ * and falls back to buccal views for lateral surfaces.
+ */
+export function samplePentaTextureColor(
+  pentaTextures: LoadedPentaTextures | undefined | null,
+  point: { x: number; y: number; z: number },
+  isUpper: boolean,
+  archBox?: THREE.Box3,
+  combinedBox?: THREE.Box3
+): [number, number, number] | null {
+  if (!pentaTextures) return null;
+
+  const archMin = archBox
+    ? archBox.min
+    : { x: -32.5, y: isUpper ? -47.4 : -43.8, z: isUpper ? -2.0 : -16.0 };
+  const archMax = archBox
+    ? archBox.max
+    : { x: 35.0, y: isUpper ? 4.0 : 11.0, z: isUpper ? 18.0 : 7.0 };
+  const combMin = combinedBox ? combinedBox.min : { x: -32.5, y: -47.4, z: -16.0 };
+  const combMax = combinedBox ? combinedBox.max : { x: 35.0, y: 11.0, z: 18.0 };
+
+  const rects = {
+    front: {
+      x: pentaTextures.rects.front.x,
+      y: pentaTextures.rects.front.y,
+      z: pentaTextures.rects.front.z,
+      w: pentaTextures.rects.front.w,
+    },
+    occlusal: isUpper
+      ? {
+          x: pentaTextures.rects.upper.x,
+          y: pentaTextures.rects.upper.y,
+          z: pentaTextures.rects.upper.z,
+          w: pentaTextures.rects.upper.w,
+        }
+      : {
+          x: pentaTextures.rects.lower.x,
+          y: pentaTextures.rects.lower.y,
+          z: pentaTextures.rects.lower.z,
+          w: pentaTextures.rects.lower.w,
+        },
+    right: {
+      x: pentaTextures.rects.right.x,
+      y: pentaTextures.rects.right.y,
+      z: pentaTextures.rects.right.z,
+      w: pentaTextures.rects.right.w,
+    },
+    left: {
+      x: pentaTextures.rects.left.x,
+      y: pentaTextures.rects.left.y,
+      z: pentaTextures.rects.left.z,
+      w: pentaTextures.rects.left.w,
+    },
+  };
+
+  const { uvOcclusal, uvFront, uvRight, uvLeft } = computePentaProjectedUVs({
+    point,
+    isUpper,
+    archMin,
+    archMax,
+    combMin,
+    combMax,
+    rects,
+  });
+
+  // 1. Primary occlusal view (upper or lower photo) gives the most reliable top-down crown data
+  const occBuffer = isUpper
+    ? pentaTextures.pixelBuffers.upper
+    : pentaTextures.pixelBuffers.lower;
+  const occColor = sampleTexturePixelRGB(occBuffer, uvOcclusal.u, uvOcclusal.v);
+  if (occColor) {
+    return occColor;
+  }
+
+  // 2. Secondary buccal view fallback based on X lateral position
+  if (point.x < -12) {
+    const rColor = sampleTexturePixelRGB(
+      pentaTextures.pixelBuffers.right,
+      uvRight.u,
+      uvRight.v
+    );
+    if (rColor) return rColor;
+  } else if (point.x > 12) {
+    const lColor = sampleTexturePixelRGB(
+      pentaTextures.pixelBuffers.left,
+      uvLeft.u,
+      uvLeft.v
+    );
+    if (lColor) return lColor;
+  } else {
+    const fColor = sampleTexturePixelRGB(
+      pentaTextures.pixelBuffers.front,
+      uvFront.u,
+      uvFront.v
+    );
+    if (fColor) return fColor;
+  }
+
+  return null;
 }
 
 let sharedFallbackWhiteTexture: THREE.DataTexture | null = null;

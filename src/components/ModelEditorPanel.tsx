@@ -703,10 +703,23 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
               )}
             </span>
           </h3>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {segmentedTeeth.filter((t) => t.presentInBaseline).length} / 28{' '}
-            {tr(locale, '顆原生牙位', 'Teeth Detected')}
-          </span>
+          <div className="flex items-center gap-2">
+            <span
+              className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1"
+              title={tr(
+                locale,
+                '以臨床照片貼圖與牙釉質色彩特徵導引牙位校準及邊界分割',
+                'Calibrated with clinical photo textures and optical enamel probability'
+              )}
+            >
+              <Sparkles className="w-2.5 h-2.5 text-emerald-500" />
+              {tr(locale, '貼圖色彩導引', 'Texture-Guided')}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {segmentedTeeth.filter((t) => t.presentInBaseline).length} / 28{' '}
+              {tr(locale, '顆原生牙位', 'Teeth Detected')}
+            </span>
+          </div>
         </div>
 
         {renderOdontogramRow(UPPER_FDI_ORDER, tr(locale, '上顎齒列 (Maxillary #17–#27)', 'Upper Arch (#17–#27)'))}
