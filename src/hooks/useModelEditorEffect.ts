@@ -447,7 +447,9 @@ export function useModelEditorEffect({
       const targetPlacedId = modelEdit.selectedTarget.placedId;
       const placed = modelEdit.placedTeeth.find((p) => p.id === targetPlacedId);
       if (placed) {
-        localPos = new THREE.Vector3(placed.position.x, placed.position.y, placed.position.z);
+        // Place selection indicator at the occlusal table (consistent with native teeth)
+        const cuspZ = placed.position.z + (placed.isUpper ? -3.4 : 3.4) * placed.scale;
+        localPos = new THREE.Vector3(placed.position.x, placed.position.y, cuspZ);
         radius = 4.5 * placed.scale;
         isUpper = placed.isUpper;
       }

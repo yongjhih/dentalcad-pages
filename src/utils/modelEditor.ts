@@ -268,7 +268,7 @@ export function autoAddMatchingTooth(
       fdiHint = native.fdi;
       const edit = next.nativeEdits[native.fdi];
       const isDeletedOrMissing = Boolean(edit?.deleted) || !native.presentInBaseline;
-      const cuspOffsetZ = (native.isUpper ? -1 : 1) * 2.4;
+      const cuspOffsetZ = (native.isUpper ? -1 : 1) * 3.4;
       const alignedZ = Number((native.zOcclusal - cuspOffsetZ).toFixed(2));
       spawnPos = {
         x: Number((native.center.x + (isDeletedOrMissing ? 0 : 2.5)).toFixed(2)),
@@ -303,7 +303,7 @@ export function autoAddMatchingTooth(
       morphology = deletedSeed.morphology;
       isUpper = deletedSeed.isUpper;
       fdiHint = deletedSeed.fdi;
-      const cuspOffsetZ = (deletedSeed.isUpper ? -1 : 1) * 2.4;
+      const cuspOffsetZ = (deletedSeed.isUpper ? -1 : 1) * 3.4;
       const alignedZ = Number((deletedSeed.zOcclusal - cuspOffsetZ).toFixed(2));
       spawnPos = {
         x: Number(deletedSeed.center.x.toFixed(2)),
@@ -433,7 +433,7 @@ export function pasteToothFromClipboard(
     const edit = settings.nativeEdits[selectedNative.fdi];
     const isDeletedSite = Boolean(edit?.deleted) || !selectedNative.presentInBaseline;
     targetIsUpper = selectedNative.isUpper;
-    const cuspOffsetZ = (selectedNative.isUpper ? -1 : 1) * 2.4;
+    const cuspOffsetZ = (selectedNative.isUpper ? -1 : 1) * 3.4;
     const alignedZ = Number((selectedNative.zOcclusal - cuspOffsetZ).toFixed(2));
     targetPos = {
       x: Number((selectedNative.center.x + (isDeletedSite ? 0 : 3.2)).toFixed(2)),
@@ -1023,8 +1023,23 @@ export function createGingivaBaseGeometry(
   const archTeeth = segmentedTeeth.filter((t) => t.isUpper === isUpper);
   const archPlaced = (placedTeeth || []).filter((p) => p.isUpper === isUpper);
 
+  // Check which teeth sites are currently occupied by a placed tooth:
+  // If an artificial crown is placed at an FDI site, that site is active and should NOT be carved into an empty socket!
+  const placedFdiSet = new Set<number>();
+  for (const p of archPlaced) {
+    if (p.fdiHint) placedFdiSet.add(p.fdiHint);
+    for (const t of archTeeth) {
+      if (
+        Math.hypot(p.position.x - t.center.x, p.position.y - t.center.y) <=
+        Math.max(t.radiusXY.rx, t.radiusXY.ry) * 0.95
+      ) {
+        placedFdiSet.add(t.fdi);
+      }
+    }
+  }
+
   // Determine which tooth sites require alveolar socket recessing:
-  // - Sites where the native tooth is deleted (extracted) -> ALWAYS recess native crown to alveolar ridge!
+  // - Truly empty extracted sites (native tooth deleted, and NO placed tooth occupying the site)
   // - Sites where the native tooth has been moved away from its native position
   // - Or all sites if forceAllRecessed is explicitly set (e.g. edentulous base inspection)
   const recessedFdis = new Set<number>();
@@ -1039,7 +1054,8 @@ export function createGingivaBaseGeometry(
         Math.abs(edit.scale - 1.0) > 0.05)
     );
 
-    if (forceAllRecessed || isDeleted || isMoved) {
+    const isOccupiedByPlaced = placedFdiSet.has(t.fdi);
+    if (forceAllRecessed || (isDeleted && !isOccupiedByPlaced) || isMoved) {
       recessedFdis.add(t.fdi);
     }
   }
@@ -1053,7 +1069,7 @@ export function createGingivaBaseGeometry(
 
   if (hasModifications) {
     const targetTeeth = archTeeth.filter((t) => recessedFdis.has(t.fdi));
-    const intactTeeth = archTeeth.filter((t) => !recessedFdis.has(t.fdi));
+    const intactTeeth = archTeeth.filter((t) => !recessedFdis.has(t.fdi) && !placedFdiSet.has(t.fdi));
 
     for (let i = 0; i < count; i++) {
       const idx = i * 3;
@@ -1081,7 +1097,7 @@ export function createGingivaBaseGeometry(
         continue;
       }
 
-      // B. Smooth continuous alveolar ridge saddle for deleted or displaced native teeth
+      // B. Smooth continuous alveolar ridge saddle for truly empty deleted or displaced native teeth
       let maxRecessWeight = 0;
       let targetRidgeZ = z;
 
@@ -1103,15 +1119,19 @@ export function createGingivaBaseGeometry(
             ? 0.0
             : Math.min(1.0, moveDist / 1.5);
         const dist2 = u * u + v * v;
-        if (dist2 <= 1.44) {
+        if (dist2 <= 1.25) {
           const dist = Math.sqrt(dist2);
-          // Recess tooth crown envelope (dist <= 0.92), then smooth organic fade to dist = 1.20
-          const weight = (1.0 - smoothstep(0.88, 1.20, dist)) * moveScale;
+          // Recess tooth crown envelope (dist <= 0.85), then smooth organic fade to dist = 1.05
+          // Buccal and lingual cortical walls (dist > 1.05) are strictly preserved!
+          const weight = (1.0 - smoothstep(0.80, 1.08, dist)) * moveScale;
           if (weight > maxRecessWeight) {
             maxRecessWeight = weight;
             // Anatomical alveolar ridge saddle (鞍狀牙脊): rounded convex dome across the crest, NOT flat or hollow!
-            const domeSag = (isUpper ? 0.35 : -0.35) * Math.min(1.0, u * u * 0.65 + v * v * 0.35);
-            targetRidgeZ = t.zCervical + domeSag;
+            // Crest height bridges flush with adjacent gingival margin line
+            const crestH = (isUpper ? 1 : -1) * 2.3;
+            const zCrest = t.zOcclusal + crestH;
+            const domeSag = (isUpper ? 0.35 : -0.35) * Math.min(1.0, u * u * 0.45 + v * v * 0.25);
+            targetRidgeZ = zCrest + domeSag;
           }
         }
       }
@@ -1149,76 +1169,71 @@ export function createGingivaBaseGeometry(
         const dist2 = u * u + v * v;
 
         // Soft-tissue adaptation zone: dist <= 1.45
-        if (dist2 <= 2.10) {
+        if (dist2 <= 2.25) {
           const dist = Math.sqrt(dist2);
-          // Cervical CEJ height of the placed tooth
-          const refCervicalZ = p.position.z - (isUpper ? -1.3 : 1.3) * p.scale;
-          // Apical emergence base height of the placed tooth
-          const refBaseZ = p.position.z - (isUpper ? -2.4 : 2.4) * p.scale;
+          // Cervical CEJ height of the placed tooth in world coordinates
+          const placedCejZ = p.position.z + (isUpper ? 1.73 : -1.73) * p.scale;
+          // Apical emergence base height of the placed tooth in world coordinates
+          const placedBaseZ = p.position.z + (isUpper ? 2.40 : -2.40) * p.scale;
 
           const phi = Math.atan2(v, u); // Local angle: +v is mesial, +u is buccal
 
-          // 1. Interdental Papilla Elevation (rises in mesial & distal embrasures)
-          const papillaPeakMm = (isUpper ? -1.15 : 1.15) * Math.sin(phi) ** 2 * p.scale;
+          // 1. Interdental Papilla Elevation (rises naturally in mesial & distal embrasures)
+          const papillaPeakMm = (isUpper ? -1.20 : 1.20) * Math.sin(phi) ** 2 * p.scale;
 
           // 2. Buccal Gingival Zenith Dip (scalloped U-shape curve on buccal facial surface)
-          const zenithDipMm = (isUpper ? 0.25 : -0.25) * Math.max(0, Math.cos(phi)) ** 2 * p.scale;
+          const zenithDipMm = (isUpper ? 0.35 : -0.35) * Math.max(0, Math.cos(phi)) ** 2 * p.scale;
 
           // Target height for the free gingival margin collar
-          const targetMarginZ = refCervicalZ + papillaPeakMm + zenithDipMm;
+          const targetMarginZ = placedCejZ + papillaPeakMm + zenithDipMm;
 
           let targetZ = z;
           let zoneWeight = 0;
 
           if (dist <= 0.88) {
-            // Intaglio / receptor bed directly beneath crown base: meets the apical base with physiological tissue contact
+            // Intaglio / receptor bed: gentle 0.2 - 0.4mm physiological tissue conditioning supporting the crown base
             const isOvate = p.emergenceProfile === 'ovate';
-            const subDepth = (isUpper ? -0.25 : 0.25) * (isOvate ? 0.4 : 0.2) * p.scale;
-            targetZ = refBaseZ + subDepth;
-            zoneWeight = 0.88;
-          } else if (dist <= 1.20) {
-            // Free gingival margin collar hugging tooth CEJ
-            const collarPeak = smoothstep(0.88, 1.02, dist) * (1.0 - smoothstep(1.08, 1.20, dist));
+            const intaglioDip =
+              (isUpper ? 0.35 : -0.35) * (isOvate ? 0.5 : 0.25) * (1.0 - (dist / 0.88) ** 2) * p.scale;
+            targetZ = targetMarginZ + intaglioDip;
+            zoneWeight = 0.95;
+          } else if (dist <= 1.15) {
+            // Free gingival margin collar hugging the tooth CEJ finish line
             targetZ = targetMarginZ;
-            zoneWeight = 0.65 + 0.32 * collarPeak;
+            zoneWeight = 1.0;
           } else {
-            // Attached gingiva fade-out to the native alveolar ridge
-            const fade = 1.0 - smoothstep(1.20, 1.45, dist);
+            // Attached gingiva smooth transition to native jaw tissue
+            const fade = 1.0 - smoothstep(1.15, 1.45, dist);
             const isBuccal = u > 0;
             const rootBulgeMm = isBuccal
-              ? (isUpper ? -0.30 : 0.30) * Math.sin(smoothstep(1.18, 1.42, dist) * Math.PI) * (u / dist)
+              ? (isUpper ? -0.25 : 0.25) * Math.sin(smoothstep(1.15, 1.45, dist) * Math.PI) * (u / dist)
               : 0;
-            targetZ = refCervicalZ * fade + z * (1 - fade) + rootBulgeMm;
-            zoneWeight = fade * 0.70;
+            targetZ = targetMarginZ * fade + z * (1 - fade) + rootBulgeMm;
+            zoneWeight = fade;
           }
 
           const adaptation = p.gingivalAdaptation !== undefined ? p.gingivalAdaptation : 1.0;
-          const blendStrength = zoneWeight * adaptation * 0.88;
+          const blendStrength = zoneWeight * adaptation;
 
-          // Biological displacement: smoothly adjusts tissue to meet tooth base without sudden step
-          const rawDeltaZ = (targetZ - z) * blendStrength;
-          const maxDisplacement = 2.0;
-          const clampedDeltaZ = Math.max(-maxDisplacement, Math.min(maxDisplacement, rawDeltaZ));
+          z = z * (1 - blendStrength) + targetZ * blendStrength;
 
-          z += clampedDeltaZ;
-
-          // Natural oral mucosal coloration matching healthy gingival tissue
+          // Natural human oral mucosa coloration (free margin light coral -> attached gingiva rose)
           let gR = 0.933, gG = 0.430, gB = 0.520;
-          if (dist <= 1.18) {
-            gR = 0.965; gG = 0.545; gB = 0.620;
-          } else if (dist <= 1.35) {
-            const tZone = (dist - 1.18) / 0.17;
+          if (dist <= 1.15) {
+            gR = 0.965; gG = 0.540; gB = 0.620; // Vibrant healthy free gingival collar
+          } else if (dist <= 1.30) {
+            const tZone = (dist - 1.15) / 0.15;
             gR = 0.965 * (1 - tZone) + 0.933 * tZone;
-            gG = 0.545 * (1 - tZone) + 0.430 * tZone;
+            gG = 0.540 * (1 - tZone) + 0.430 * tZone;
             gB = 0.620 * (1 - tZone) + 0.520 * tZone;
           } else {
-            const tZone = Math.min(1.0, (dist - 1.35) / 0.10);
+            const tZone = Math.min(1.0, (dist - 1.30) / 0.15);
             gR = 0.933 * (1 - tZone) + 0.865 * tZone;
             gG = 0.430 * (1 - tZone) + 0.315 * tZone;
             gB = 0.520 * (1 - tZone) + 0.420 * tZone;
           }
 
-          const colorBlend = Math.min(1.0, blendStrength * 1.3);
+          const colorBlend = Math.min(1.0, blendStrength * 1.2);
           col[idx] = col[idx] * (1 - colorBlend) + gR * colorBlend;
           col[idx + 1] = col[idx + 1] * (1 - colorBlend) + gG * colorBlend;
           col[idx + 2] = col[idx + 2] * (1 - colorBlend) + gB * colorBlend;
@@ -1396,20 +1411,20 @@ export function createLibraryToothGeometry(
 
       positions.push(x, y, z);
 
-      // Clinical VITA Enamel -> Cervical Dentin -> Subgingival Collar Shading
-      const cervFactor = smoothstep(0.45, 0.80, t);
-      const rootCollarMask = smoothstep(0.78, 0.86, t);
+      // Clinical VITA Enamel -> Cervical Dentin -> Subgingival Emergence Shading
+      const cervFactor = smoothstep(0.45, 0.82, t);
+      const rootCollarMask = smoothstep(0.82, 0.94, t);
       const fisShade = Math.min(1, fissureDepth * tableEnv * 1.1);
 
-      // Warm translucent pearl-ivory enamel (RGB in 0..1)
-      const eR = 0.96 - cervFactor * 0.04 - fisShade * 0.14 + cuspPeak * 0.02;
-      const eG = 0.94 - cervFactor * 0.08 - fisShade * 0.20 + cuspPeak * 0.02;
-      const eB = 0.89 - cervFactor * 0.12 - fisShade * 0.23 + cuspPeak * 0.015;
+      // Luminous translucent pearl-ivory enamel (RGB in 0..1)
+      const eR = 0.98 - cervFactor * 0.03 - fisShade * 0.12 + cuspPeak * 0.02;
+      const eG = 0.96 - cervFactor * 0.05 - fisShade * 0.16 + cuspPeak * 0.02;
+      const eB = 0.92 - cervFactor * 0.09 - fisShade * 0.20 + cuspPeak * 0.015;
 
-      // Subgingival tissue-adapted cervical collar (warm mucosal-cementum tone RGB: 0.88, 0.70, 0.65)
-      const gR = emergenceProfile === 'implant' ? 0.82 : 0.88;
-      const gG = emergenceProfile === 'implant' ? 0.64 : 0.70;
-      const gB = emergenceProfile === 'implant' ? 0.62 : 0.65;
+      // Clean natural dentin-cementum cervical finish line (RGB: 0.94, 0.88, 0.80)
+      const gR = emergenceProfile === 'implant' ? 0.90 : 0.94;
+      const gG = emergenceProfile === 'implant' ? 0.85 : 0.88;
+      const gB = emergenceProfile === 'implant' ? 0.78 : 0.80;
 
       colors.push(
         eR * (1 - rootCollarMask) + gR * rootCollarMask,
@@ -1587,13 +1602,13 @@ export function applyNativeToothEditsToGeometry(
         const u = (dx * cosA + dy * sinA) / rx;
         const v = (-dx * sinA + dy * cosA) / ry;
         const rEll = Math.hypot(u, v);
-        if (rEll >= 1.22) continue;
+        if (rEll >= 1.08) continue;
 
-        const wXY = 1.0 - smoothstep(0.68, 1.20, rEll);
-        const uClamped = Math.max(-1.1, Math.min(1.1, u));
-        const zSaddle = isUpper
-          ? zCerv + 1.8 * (uClamped * uClamped)
-          : zCerv - 1.8 * (uClamped * uClamped);
+        const wXY = 1.0 - smoothstep(0.75, 1.05, rEll);
+        const crestH = (isUpper ? 1 : -1) * 2.3;
+        const zCrest = info.zOcclusal + crestH;
+        const domeSag = (isUpper ? 0.35 : -0.35) * Math.min(1.0, u * u * 0.45 + v * v * 0.25);
+        const zSaddle = zCrest + domeSag;
 
         const crownProtrusion = isUpper ? zSaddle - z : z - zSaddle;
         if (crownProtrusion > 0) {
@@ -1602,18 +1617,11 @@ export function applyNativeToothEditsToGeometry(
             ? z + wZ * crownProtrusion
             : z - wZ * crownProtrusion;
 
-          // Slight ridge narrowing where crown was extracted
-          const contract = wZ * 0.34 * Math.min(1, crownProtrusion / 5.5);
-          const uNew = u * (1 - contract) * rx;
-          const vNew = v * (1 - contract * 0.25) * ry;
-          dstPos[idx] = cx + uNew * cosA - vNew * sinA;
-          dstPos[idx + 1] = cy + uNew * sinA + vNew * cosA;
-
           // Blend vertex color to healthy healed gingival mucosa coral-rose
           const cBlend = wXY * smoothstep(0.0, 1.0, crownProtrusion);
-          const gR = 0.88;
-          const gG = 0.46;
-          const gB = 0.54;
+          const gR = 0.933;
+          const gG = 0.450;
+          const gB = 0.540;
           dstCol[idx] = dstCol[idx] * (1 - cBlend) + gR * cBlend;
           dstCol[idx + 1] = dstCol[idx + 1] * (1 - cBlend) + gG * cBlend;
           dstCol[idx + 2] = dstCol[idx + 2] * (1 - cBlend) + gB * cBlend;

@@ -414,7 +414,7 @@ describe('3D Dental Model & Tooth Editor Engine (modelEditor.ts)', () => {
 
     const tooth36 = lowerTeeth.find((t) => t.fdi === 36)!;
     expect(tooth36).toBeDefined();
-    const expectedZ = tooth37.zOcclusal - 2.4;
+    const expectedZ = tooth37.zOcclusal - 3.4;
     expect(placed37.position.z).toBeCloseTo(expectedZ, 1);
 
     // Gingiva base with placed tooth: gingiva adapts smoothly to the placed tooth emergence profile
