@@ -230,9 +230,9 @@ export function useModelEditorEffect({
 
         if (!toothMesh) {
           const mat = new THREE.MeshPhysicalMaterial({
-            color: isSelected ? 0xf0e8ff : 0xfcfaf2,
+            color: 0xffffff,
             emissive: isSelected ? 0x8b5cf6 : 0x000000,
-            emissiveIntensity: isSelected ? 0.38 : 0,
+            emissiveIntensity: isSelected ? 0.32 : 0,
             vertexColors: true,
             roughness: 0.22,
             metalness: 0.04,
@@ -262,9 +262,9 @@ export function useModelEditorEffect({
             toothMesh.geometry = crownGeom;
           }
           const mat = toothMesh.material as THREE.MeshPhysicalMaterial;
-          mat.color.setHex(isSelected ? 0xf0e8ff : 0xfcfaf2);
+          mat.color.setHex(0xffffff);
           mat.emissive.setHex(isSelected ? 0x8b5cf6 : 0x000000);
-          mat.emissiveIntensity = isSelected ? 0.38 : 0;
+          mat.emissiveIntensity = isSelected ? 0.32 : 0;
           mat.wireframe = settings.wireframeOverlay || settings.shadingMode === 'wireframe';
           mat.clippingPlanes = clippingPlanes;
           mat.polygonOffset = true;
@@ -528,6 +528,18 @@ export function useModelEditorEffect({
 
     const ringColor = isDeleted ? 0xf43f5e : 0x8b5cf6;
 
+    // Transform Gizmo container aligned with jaw articulation & tooth centroid
+    const gizmoContainer = new THREE.Group();
+    gizmoContainer.position.copy(worldPos);
+    if (!isUpper) {
+      gizmoContainer.rotation.set(
+        currentKinematics.lowerRotation.x,
+        currentKinematics.lowerRotation.y,
+        currentKinematics.lowerRotation.z
+      );
+    }
+    gizmoGroup.add(gizmoContainer);
+
     // Selection Torus Ring around the tooth crown
     const ringGeom = new THREE.TorusGeometry(radius, 0.28, 12, 36);
     const ringMat = new THREE.MeshBasicMaterial({
@@ -536,41 +548,39 @@ export function useModelEditorEffect({
       opacity: 0.92,
     });
     const ringMesh = new THREE.Mesh(ringGeom, ringMat);
-    ringMesh.position.copy(worldPos);
-    gizmoGroup.add(ringMesh);
+    gizmoContainer.add(ringMesh);
 
     // Center indicator sphere
     const centerSphere = new THREE.Mesh(
       new THREE.SphereGeometry(0.65, 12, 12),
-      new THREE.MeshBasicMaterial({ color: isDeleted ? 0xf43f5e : 0x8b5cf6 })
+      new THREE.MeshBasicMaterial({ color: ringColor })
     );
-    centerSphere.position.copy(worldPos);
-    gizmoGroup.add(centerSphere);
+    gizmoContainer.add(centerSphere);
 
-    // X / Y / Z mini drag axis crossbars
+    // X / Y / Z mini drag axis crossbars relative to tooth centroid
     const axisLen = radius + 2.2;
     const xLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(worldPos.x - axisLen, worldPos.y, worldPos.z),
-        new THREE.Vector3(worldPos.x + axisLen, worldPos.y, worldPos.z),
+        new THREE.Vector3(-axisLen, 0, 0),
+        new THREE.Vector3(axisLen, 0, 0),
       ]),
       new THREE.LineBasicMaterial({ color: 0xef4444 })
     );
     const yLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(worldPos.x, worldPos.y - axisLen, worldPos.z),
-        new THREE.Vector3(worldPos.x, worldPos.y + axisLen, worldPos.z),
+        new THREE.Vector3(0, -axisLen, 0),
+        new THREE.Vector3(0, axisLen, 0),
       ]),
       new THREE.LineBasicMaterial({ color: 0x10b981 })
     );
     const zLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(worldPos.x, worldPos.y, worldPos.z - 3.5),
-        new THREE.Vector3(worldPos.x, worldPos.y, worldPos.z + 3.5),
+        new THREE.Vector3(0, 0, -3.5),
+        new THREE.Vector3(0, 0, 3.5),
       ]),
       new THREE.LineBasicMaterial({ color: 0x38bdf8 })
     );
-    gizmoGroup.add(xLine, yLine, zLine);
+    gizmoContainer.add(xLine, yLine, zLine);
   }, [
     modelEdit.enabled,
     modelEdit.selectedTarget,

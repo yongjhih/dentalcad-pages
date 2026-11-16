@@ -592,7 +592,6 @@ export function segmentArchGeometryTeeth(
   const origPos =
     (geom?.userData?.origEditPos as Float32Array | undefined) ||
     (posAttr?.array as ArrayLike<number> | undefined);
-  const origColAttr = geom?.getAttribute('color') as THREE.BufferAttribute | undefined;
 
   // Default arch dimensions matching standard dental anatomy
   const defaultHalfWidth = isUpper ? 29.5 : 27.5;
@@ -609,7 +608,7 @@ export function segmentArchGeometryTeeth(
   // Calibrate arch dimensions from coronal horizon (eliminating scan skirt / palate distortion)
   if (origPos && origPos.length >= 9) {
     const count = Math.floor(origPos.length / 3);
-    const step = Math.max(1, Math.floor(count / 12000));
+    const step = Math.max(1, Math.floor(count / 14000));
     let bMinZ = Infinity,
       bMaxZ = -Infinity;
     for (let i = 0; i < count; i += step) {
@@ -621,12 +620,8 @@ export function segmentArchGeometryTeeth(
     if (Number.isFinite(bMinZ) && Number.isFinite(bMaxZ) && bMaxZ > bMinZ + 2.0) {
       meshMinZ = bMinZ;
       meshMaxZ = bMaxZ;
-      // Dense real scans have retromolar impression skirts extending past the true dental arch;
-      // thresholding strictly within 2.4mm of the coronal summit isolates the dental crowns cleanly.
-      const isDenseScan = count > 50000;
-      const coronalThresholdZ = isUpper
-        ? (isDenseScan ? bMinZ + 2.4 : bMinZ + 4.5)
-        : (isDenseScan ? bMaxZ - 2.4 : bMaxZ - 4.5);
+      // Coronal occlusal table threshold encompassing the full Curve of Spee & Wilson
+      const coronalThresholdZ = isUpper ? bMinZ + 4.5 : bMaxZ - 4.5;
       let cMinX = Infinity,
         cMaxX = -Infinity;
       let cMinY = Infinity,
@@ -657,11 +652,31 @@ export function segmentArchGeometryTeeth(
     }
   }
 
+  // Pre-collect coronal candidate vertices for high-accuracy summit detection on real patient scans
+  const coronalCandidates: Array<{ x: number; y: number; z: number }> = [];
+  if (origPos && origPos.length >= 9) {
+    const totalCount = Math.floor(origPos.length / 3);
+    const coronalZ = isUpper ? meshMinZ + 4.8 : meshMaxZ - 4.8;
+    const strideC = Math.max(1, Math.floor(totalCount / 24000));
+    for (let i = 0; i < totalCount; i += strideC) {
+      const idx = i * 3;
+      const z = origPos[idx + 2];
+      const isCoronal = isUpper ? z <= coronalZ : z >= coronalZ;
+      if (isCoronal) {
+        coronalCandidates.push({
+          x: origPos[idx],
+          y: origPos[idx + 1],
+          z,
+        });
+      }
+    }
+  }
+
   return seeds.map((seed) => {
     const s = seed.sParam;
     const absS = Math.abs(s);
 
-    // Parabolic arch centerline in (X, Y)
+    // Initial theoretical arch centerline in (X, Y)
     let cx = centerX + Math.sign(s) * Math.pow(absS, 0.78) * halfWidth;
     let cy = minY + Math.pow(absS, 1.55) * spanY;
 
@@ -669,151 +684,115 @@ export function segmentArchGeometryTeeth(
     const dY = Math.sign(s) * 1.55 * Math.pow(Math.max(0.02, absS), 0.55) * spanY;
     const angleDeg = Number(((Math.atan2(-dX, dY) * 180) / Math.PI).toFixed(1));
 
-    let zOcclusal = isUpper ? 0.8 : -0.2;
-    let zCervical = isUpper ? 7.2 : -5.5;
+    const clinicalCrownH =
+      seed.morphology === 'molar1' || seed.morphology === 'molar2'
+        ? 7.2
+        : seed.morphology === 'premolar'
+        ? 7.8
+        : seed.morphology === 'canine'
+        ? 9.2
+        : 8.8;
+
+    let zOcclusal = isUpper ? meshMinZ + 0.8 : meshMaxZ - 0.8;
+    let zCervical = isUpper ? zOcclusal + clinicalCrownH : zOcclusal - clinicalCrownH;
     let presentInBaseline = true;
 
-    // Refine tooth centroid & occlusal height from actual mesh vertices inside the seed search window
-    if (origPos && origPos.length >= 9) {
-      const count = Math.floor(origPos.length / 3);
-      const stride = Math.max(1, Math.floor(count / 16000));
-      const rSearch = Math.max(4.2, Math.min(5.2, Math.max(seed.rx, seed.ry) * 1.08));
-      const otherSeeds = seeds.filter((sEntry) => sEntry.fdi !== seed.fdi);
+    // Refine tooth centroid & occlusal height from actual coronal surface summits
+    if (coronalCandidates.length >= 24) {
+      const rSearch = 6.8;
+      const nearCoronal = coronalCandidates.filter(
+        (v) => Math.hypot(v.x - cx, v.y - cy) <= rSearch
+      );
 
-      // 1. Find local peak Z in search circle with Voronoi neighbor separation
+      if (nearCoronal.length >= 6) {
+        let peakZ = isUpper ? Infinity : -Infinity;
+        for (const v of nearCoronal) {
+          if (isUpper ? v.z < peakZ : v.z > peakZ) {
+            peakZ = v.z;
+          }
+        }
+
+        // Cusp table vertices within 1.6mm of peak
+        const cuspTable = nearCoronal.filter((v) =>
+          isUpper ? v.z <= peakZ + 1.6 : v.z >= peakZ - 1.6
+        );
+
+        if (cuspTable.length >= 4) {
+          let sumX = 0, sumY = 0, sumW = 0;
+          for (const v of cuspTable) {
+            let enamelProb = 0.65;
+            if (options?.pentaTextures) {
+              const sampled = samplePentaTextureColor(
+                options.pentaTextures,
+                v,
+                isUpper,
+                options.archBox || undefined,
+                options.combinedBox || undefined
+              );
+              if (sampled) {
+                enamelProb = computeEnamelProbability(sampled[0], sampled[1], sampled[2]);
+              }
+            }
+
+            const zDist = Math.abs(v.z - peakZ);
+            const w = (1.0 - zDist / 2.0) * (0.3 + 0.7 * enamelProb);
+            sumX += v.x * w;
+            sumY += v.y * w;
+            sumW += w;
+          }
+
+          const refinedX = sumW > 0 ? sumX / sumW : cx;
+          const refinedY = sumW > 0 ? sumY / sumW : cy;
+          const shift = Math.hypot(refinedX - cx, refinedY - cy);
+
+          // Tooth summit confirmed within reasonable biological deviation (< 6.2 mm)
+          if (shift < 6.2) {
+            cx = refinedX;
+            cy = refinedY;
+            zOcclusal = Number(peakZ.toFixed(2));
+            zCervical = Number(
+              (isUpper ? peakZ + clinicalCrownH : peakZ - clinicalCrownH).toFixed(2)
+            );
+            presentInBaseline = true;
+          }
+        }
+      } else {
+        // Insufficient coronal vertices: edentulous or missing site in baseline scan
+        presentInBaseline = false;
+      }
+    } else if (origPos && origPos.length >= 9) {
+      // Fallback for smaller/procedural meshes
+      const count = Math.floor(origPos.length / 3);
+      const stride = Math.max(1, Math.floor(count / 12000));
+      const rSearch = Math.max(4.2, Math.min(5.5, Math.max(seed.rx, seed.ry) * 1.1));
+
       let peakZ = isUpper ? Infinity : -Infinity;
-      let baseZ = isUpper ? -Infinity : Infinity;
-      let candidateCount = 0;
+      let cuspCount = 0;
+      let sumX = 0, sumY = 0;
 
       for (let i = 0; i < count; i += stride) {
         const idx = i * 3;
         const vx = origPos[idx];
         const vy = origPos[idx + 1];
-        const distToThis = Math.hypot(vx - cx, vy - cy);
-        if (distToThis <= rSearch) {
-          let closerToNeighbor = false;
-          for (const other of otherSeeds) {
-            const ocx = centerX + Math.sign(other.sParam) * Math.pow(Math.abs(other.sParam), 0.78) * halfWidth;
-            const ocy = minY + Math.pow(Math.abs(other.sParam), 1.55) * spanY;
-            if (Math.hypot(vx - ocx, vy - ocy) < distToThis * 0.92) {
-              closerToNeighbor = true;
-              break;
-            }
-          }
-          if (closerToNeighbor) continue;
-
+        if (Math.hypot(vx - cx, vy - cy) <= rSearch) {
           const vz = origPos[idx + 2];
-          candidateCount++;
-          if (isUpper) {
-            if (vz < peakZ) peakZ = vz;
-            if (vz > baseZ) baseZ = vz;
-          } else {
-            if (vz > peakZ) peakZ = vz;
-            if (vz < baseZ) baseZ = vz;
+          if (isUpper ? vz < peakZ : vz > peakZ) {
+            peakZ = vz;
           }
+          sumX += vx;
+          sumY += vy;
+          cuspCount++;
         }
       }
 
-      if (candidateCount >= 6 && Number.isFinite(peakZ) && Number.isFinite(baseZ)) {
-        // Vertical relief between peak and base in search window
-        const verticalRelief = Math.abs(baseZ - peakZ);
-        // Coronal horizon check: tooth cusp peak must be near occlusal plane (accounting for Curve of Spee)
-        const isCoronalPeak = isUpper ? peakZ <= meshMinZ + 3.8 : peakZ >= meshMaxZ - 3.8;
-        // Cusp table vertices: within 1.6mm of peak
-        const zThreshold = isUpper ? peakZ + 1.6 : peakZ - 1.6;
-
-        let cuspSumX = 0;
-        let cuspSumY = 0;
-        let cuspSumW = 0;
-        let cuspCount = 0;
-        let enamelHits = 0;
-        let sampledColorCount = 0;
-
-        for (let i = 0; i < count; i += stride) {
-          const idx = i * 3;
-          const vx = origPos[idx];
-          const vy = origPos[idx + 1];
-          const distToThis = Math.hypot(vx - cx, vy - cy);
-          if (distToThis <= rSearch) {
-            let closerToNeighbor = false;
-            for (const other of otherSeeds) {
-              const ocx = centerX + Math.sign(other.sParam) * Math.pow(Math.abs(other.sParam), 0.78) * halfWidth;
-              const ocy = minY + Math.pow(Math.abs(other.sParam), 1.55) * spanY;
-              if (Math.hypot(vx - ocx, vy - ocy) < distToThis * 0.92) {
-                closerToNeighbor = true;
-                break;
-              }
-            }
-            if (closerToNeighbor) continue;
-
-            const vz = origPos[idx + 2];
-            const isCusp = isUpper ? vz <= zThreshold : vz >= zThreshold;
-            if (isCusp) {
-              let enamelProb = 0.65;
-              if (origColAttr && origColAttr.array.length === count * 3) {
-                enamelProb = computeEnamelProbability(
-                  origColAttr.getX(i),
-                  origColAttr.getY(i),
-                  origColAttr.getZ(i)
-                );
-                sampledColorCount++;
-                if (enamelProb > 0.35) enamelHits++;
-              } else if (options?.pentaTextures) {
-                const sampled = samplePentaTextureColor(
-                  options.pentaTextures,
-                  { x: vx, y: vy, z: vz },
-                  isUpper,
-                  options.archBox || undefined,
-                  options.combinedBox || undefined
-                );
-                if (sampled) {
-                  enamelProb = computeEnamelProbability(sampled[0], sampled[1], sampled[2]);
-                  sampledColorCount++;
-                  if (enamelProb > 0.35) enamelHits++;
-                }
-              }
-
-              // Optical enamel weighting: Enamel pulls the centroid directly to the true visual crown center,
-              // while red gingiva or papillae receives minimal weight.
-              const zWeight = Math.max(0.15, 1.0 - Math.abs(vz - peakZ) / 2.2);
-              const w = zWeight * (0.2 + 0.8 * enamelProb);
-
-              cuspSumX += vx * w;
-              cuspSumY += vy * w;
-              cuspSumW += w;
-              cuspCount++;
-            }
-          }
-        }
-
-        const candidateCentroidX = cuspSumW > 0 ? cuspSumX / cuspSumW : (cuspCount > 0 ? cuspSumX / cuspCount : cx);
-        const candidateCentroidY = cuspSumW > 0 ? cuspSumY / cuspSumW : (cuspCount > 0 ? cuspSumY / cuspCount : cy);
-        const drift = Math.hypot(candidateCentroidX - cx, candidateCentroidY - cy);
-
-        // If color/texture is active, true teeth must show clear enamel presence (not pure red mucosa)
-        const hasEnamelEvidence = sampledColorCount === 0 || enamelHits >= 2;
-
-        // A true present tooth must have cusps in the coronal horizon, relief > 3.0mm, and not drifted beyond search radius
-        if (isCoronalPeak && cuspCount >= 4 && verticalRelief >= 3.0 && drift < 6.5 && hasEnamelEvidence) {
-          cx = candidateCentroidX;
-          cy = candidateCentroidY;
-          zOcclusal = Number(peakZ.toFixed(2));
-          const clinicalCrownH =
-            seed.morphology === 'molar1' || seed.morphology === 'molar2'
-              ? 4.2
-              : seed.morphology === 'premolar'
-              ? 4.4
-              : 4.8;
-          zCervical = Number(
-            (isUpper ? peakZ + clinicalCrownH : peakZ - clinicalCrownH).toFixed(2)
-          );
-          presentInBaseline = true;
-        } else {
-          // Edentulous / missing site in baseline scan (e.g. extracted tooth #15)
-          presentInBaseline = false;
-          zOcclusal = Number(peakZ.toFixed(2));
-          zCervical = Number(baseZ.toFixed(2));
-        }
+      if (cuspCount >= 4 && Number.isFinite(peakZ)) {
+        cx = sumX / cuspCount;
+        cy = sumY / cuspCount;
+        zOcclusal = Number(peakZ.toFixed(2));
+        zCervical = Number(
+          (isUpper ? peakZ + clinicalCrownH : peakZ - clinicalCrownH).toFixed(2)
+        );
+        presentInBaseline = true;
       }
     }
 
@@ -1022,13 +1001,23 @@ export function extractToothCrownGeometry(
       }
     }
 
-    // Cervical cutoff: Scalloped boundary guided by texture/color
-    // If optical color confirms it is red gingival tissue near the collar, exclude from crown object!
-    if (isGingivalTissue && (u * u + v * v > 0.55 || (isUpper ? mz > tooth.zCervical - 1.2 : mz < tooth.zCervical + 1.2))) {
+    // Cervical cutoff: Scalloped 3D CEJ boundary guided by tooth curvature & texture/color
+    // In human dentition, mesial and distal interdental papillae rise occlusally by 1.5 - 2.0mm,
+    // while buccal and lingual margins dip apically to encompass full facial enamel.
+    const angleInTooth = Math.atan2(v, u);
+    const papillaWave = Math.pow(Math.sin(angleInTooth), 2);
+    const papillaLift = isUpper ? -1.6 * papillaWave : 1.6 * papillaWave;
+    const localCervZ = zCerv + papillaLift;
+
+    if (isGingivalTissue && (u * u + v * v > 0.55 || (isUpper ? mz > localCervZ - 1.0 : mz < localCervZ + 1.0))) {
       return;
     }
 
-    if (isUpper ? mz > zCerv : mz < zCerv) return;
+    if (isUpper ? mz > localCervZ : mz < localCervZ) {
+      if (isGingivalTissue || (isUpper ? mz > localCervZ + 1.2 : mz < localCervZ - 1.2)) {
+        return;
+      }
+    }
 
     // Triangle belongs to this discrete tooth crown object
     triPositions.push(
@@ -1118,9 +1107,10 @@ export function extractToothCrownGeometry(
 
       const ringPts = sectorBest.filter(Boolean) as Array<{ x: number; y: number; z: number }>;
       if (ringPts.length >= 8) {
-        const apexZ = zCerv - cz + (isUpper ? 0.85 : -0.85);
-        const apexX = 0;
-        const apexY = 0;
+        // Natural biological emergence floor center (flush with cervical ring, no plunging conical spike)
+        const floorX = ringPts.reduce((s, p) => s + p.x, 0) / ringPts.length;
+        const floorY = ringPts.reduce((s, p) => s + p.y, 0) / ringPts.length;
+        const floorZ = ringPts.reduce((s, p) => s + p.z, 0) / ringPts.length;
 
         for (let i = 0; i < ringPts.length; i++) {
           const nextIdx = (i + 1) % ringPts.length;
@@ -1128,9 +1118,9 @@ export function extractToothCrownGeometry(
           const p1 = ringPts[nextIdx];
 
           if (isUpper) {
-            triPositions.push(apexX, apexY, apexZ, p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+            triPositions.push(floorX, floorY, floorZ, p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
           } else {
-            triPositions.push(apexX, apexY, apexZ, p1.x, p1.y, p1.z, p0.x, p0.y, p0.z);
+            triPositions.push(floorX, floorY, floorZ, p1.x, p1.y, p1.z, p0.x, p0.y, p0.z);
           }
 
           // Natural warm cervical root dentin / mucosal collar transition (RGB: 0.92, 0.86, 0.76)
@@ -1149,6 +1139,11 @@ export function extractToothCrownGeometry(
     geom.computeVertexNormals();
     geom.computeBoundingBox();
     geom.computeBoundingSphere();
+    if (geom.boundingBox) {
+      const actualCenter = new THREE.Vector3();
+      geom.boundingBox.getCenter(actualCenter);
+      geom.userData.actualCenter = actualCenter;
+    }
     return geom;
   }
 

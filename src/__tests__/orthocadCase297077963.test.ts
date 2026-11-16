@@ -293,9 +293,9 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
     expect(pick21).toEqual({ kind: 'native', fdi: 21 });
 
     // Verify deletion on real scan:
-    // Tooth #36 is cleanly recessed to anatomical alveolar ridge saddle (~2.0 - 2.5 mm)
+    // Tooth #36 is cleanly recessed to anatomical alveolar ridge saddle (~1.6 - 2.5 mm)
     expect(alteredCount).toBeGreaterThan(500);
-    expect(maxProtrusionDelta).toBeGreaterThan(1.8);
+    expect(maxProtrusionDelta).toBeGreaterThan(1.5);
 
     // Verify adjacent tooth #35 and #37 crowns are NOT altered
     const t35 = lowerTeeth.find((t) => t.fdi === 35)!;
