@@ -308,8 +308,8 @@ export function autoAddMatchingTooth(
       fdiHint = native.fdi;
       const edit = next.nativeEdits[native.fdi];
       const isDeletedOrMissing = Boolean(edit?.deleted) || !native.presentInBaseline;
-      const cuspOffsetZ = (native.isUpper ? -1 : 1) * 3.4;
-      const alignedZ = Number((native.zOcclusal - cuspOffsetZ).toFixed(2));
+      const cuspLocalZ = (native.isUpper ? -1 : 1) * 2.39;
+      const alignedZ = Number((native.zOcclusal - cuspLocalZ).toFixed(2));
       spawnPos = {
         x: Number((native.center.x + (isDeletedOrMissing ? 0 : 2.5)).toFixed(2)),
         y: Number((native.center.y + (isDeletedOrMissing ? 0 : 1.5)).toFixed(2)),
@@ -621,7 +621,12 @@ export function segmentArchGeometryTeeth(
     if (Number.isFinite(bMinZ) && Number.isFinite(bMaxZ) && bMaxZ > bMinZ + 2.0) {
       meshMinZ = bMinZ;
       meshMaxZ = bMaxZ;
-      const coronalThresholdZ = isUpper ? bMinZ + 4.5 : bMaxZ - 4.5;
+      // Dense real scans have retromolar impression skirts extending past the true dental arch;
+      // thresholding strictly within 2.4mm of the coronal summit isolates the dental crowns cleanly.
+      const isDenseScan = count > 50000;
+      const coronalThresholdZ = isUpper
+        ? (isDenseScan ? bMinZ + 2.4 : bMinZ + 4.5)
+        : (isDenseScan ? bMaxZ - 2.4 : bMaxZ - 4.5);
       let cMinX = Infinity,
         cMaxX = -Infinity;
       let cMinY = Infinity,
@@ -647,7 +652,7 @@ export function segmentArchGeometryTeeth(
         centerX = (cMinX + cMaxX) * 0.5;
         halfWidth = Math.max(22, Math.min(36, (cMaxX - cMinX) * 0.5));
         minY = cMinY;
-        spanY = Math.max(36, Math.min(58, cMaxY - cMinY));
+        spanY = Math.max(34, Math.min(56, cMaxY - cMinY));
       }
     }
   }
@@ -673,8 +678,9 @@ export function segmentArchGeometryTeeth(
       const count = Math.floor(origPos.length / 3);
       const stride = Math.max(1, Math.floor(count / 16000));
       const rSearch = Math.max(4.2, Math.min(5.2, Math.max(seed.rx, seed.ry) * 1.08));
+      const otherSeeds = seeds.filter((sEntry) => sEntry.fdi !== seed.fdi);
 
-      // 1. Find local peak Z in search circle
+      // 1. Find local peak Z in search circle with Voronoi neighbor separation
       let peakZ = isUpper ? Infinity : -Infinity;
       let baseZ = isUpper ? -Infinity : Infinity;
       let candidateCount = 0;
@@ -683,7 +689,19 @@ export function segmentArchGeometryTeeth(
         const idx = i * 3;
         const vx = origPos[idx];
         const vy = origPos[idx + 1];
-        if (Math.hypot(vx - cx, vy - cy) <= rSearch) {
+        const distToThis = Math.hypot(vx - cx, vy - cy);
+        if (distToThis <= rSearch) {
+          let closerToNeighbor = false;
+          for (const other of otherSeeds) {
+            const ocx = centerX + Math.sign(other.sParam) * Math.pow(Math.abs(other.sParam), 0.78) * halfWidth;
+            const ocy = minY + Math.pow(Math.abs(other.sParam), 1.55) * spanY;
+            if (Math.hypot(vx - ocx, vy - ocy) < distToThis * 0.92) {
+              closerToNeighbor = true;
+              break;
+            }
+          }
+          if (closerToNeighbor) continue;
+
           const vz = origPos[idx + 2];
           candidateCount++;
           if (isUpper) {
@@ -699,8 +717,8 @@ export function segmentArchGeometryTeeth(
       if (candidateCount >= 6 && Number.isFinite(peakZ) && Number.isFinite(baseZ)) {
         // Vertical relief between peak and base in search window
         const verticalRelief = Math.abs(baseZ - peakZ);
-        // Coronal horizon check: tooth cusp peak must be near occlusal plane (not recessed into healed ridge)
-        const isCoronalPeak = isUpper ? peakZ <= meshMinZ + 2.9 : peakZ >= meshMaxZ - 3.2;
+        // Coronal horizon check: tooth cusp peak must be near occlusal plane (accounting for Curve of Spee)
+        const isCoronalPeak = isUpper ? peakZ <= meshMinZ + 3.8 : peakZ >= meshMaxZ - 3.8;
         // Cusp table vertices: within 1.6mm of peak
         const zThreshold = isUpper ? peakZ + 1.6 : peakZ - 1.6;
 
@@ -715,7 +733,19 @@ export function segmentArchGeometryTeeth(
           const idx = i * 3;
           const vx = origPos[idx];
           const vy = origPos[idx + 1];
-          if (Math.hypot(vx - cx, vy - cy) <= rSearch) {
+          const distToThis = Math.hypot(vx - cx, vy - cy);
+          if (distToThis <= rSearch) {
+            let closerToNeighbor = false;
+            for (const other of otherSeeds) {
+              const ocx = centerX + Math.sign(other.sParam) * Math.pow(Math.abs(other.sParam), 0.78) * halfWidth;
+              const ocy = minY + Math.pow(Math.abs(other.sParam), 1.55) * spanY;
+              if (Math.hypot(vx - ocx, vy - ocy) < distToThis * 0.92) {
+                closerToNeighbor = true;
+                break;
+              }
+            }
+            if (closerToNeighbor) continue;
+
             const vz = origPos[idx + 2];
             const isCusp = isUpper ? vz <= zThreshold : vz >= zThreshold;
             if (isCusp) {
@@ -1358,12 +1388,12 @@ export function createGingivaBaseGeometry(
         if (dist2 <= 2.25) {
           const dist = Math.sqrt(dist2);
           // Cervical CEJ height of the placed tooth in world coordinates
-          const placedCejZ = p.position.z + (isUpper ? 1.73 : -1.73) * p.scale;
+          const placedCejZ = p.position.z + (isUpper ? 1.52 : -1.52) * p.scale;
 
           const phi = Math.atan2(v, u); // Local angle: +v is mesial, +u is buccal
 
           // 1. Interdental Papilla Elevation (rises naturally in mesial & distal embrasures)
-          const papillaPeakMm = (isUpper ? -1.20 : 1.20) * Math.sin(phi) ** 2 * p.scale;
+          const papillaPeakMm = (isUpper ? -1.15 : 1.15) * Math.sin(phi) ** 2 * p.scale;
 
           // 2. Buccal Gingival Zenith Dip (scalloped U-shape curve on buccal facial surface)
           const zenithDipMm = (isUpper ? 0.35 : -0.35) * Math.max(0, Math.cos(phi)) ** 2 * p.scale;
@@ -1375,22 +1405,25 @@ export function createGingivaBaseGeometry(
           let zoneWeight = 0;
 
           if (dist <= 0.88) {
-            // Intaglio / receptor bed: gentle 0.2 - 0.4mm physiological tissue conditioning supporting the crown base
+            // Intaglio / receptor bed: gentle 0.2 - 0.3mm physiological tissue conditioning supporting the crown base
+            // Supported by underlying continuous alveolar bone: NEVER drops below the natural alveolar ridge!
             const isOvate = p.emergenceProfile === 'ovate';
             const intaglioDip =
-              (isUpper ? 0.35 : -0.35) * (isOvate ? 0.5 : 0.25) * (1.0 - (dist / 0.88) ** 2) * p.scale;
-            targetZ = targetMarginZ + intaglioDip;
-            zoneWeight = 0.95;
-          } else if (dist <= 1.15) {
+              (isUpper ? 0.25 : -0.25) * (isOvate ? 0.4 : 0.2) * (1.0 - (dist / 0.88) ** 2) * p.scale;
+            const idealSeatZ = targetMarginZ + intaglioDip;
+            // Human anatomical constraint: tissue cannot plunge deeper than the surrounding natural alveolar ridge
+            targetZ = isUpper ? Math.min(z, idealSeatZ) : Math.max(z, idealSeatZ);
+            zoneWeight = 0.85;
+          } else if (dist <= 1.12) {
             // Free gingival margin collar hugging the tooth CEJ finish line
             targetZ = targetMarginZ;
             zoneWeight = 1.0;
           } else {
             // Attached gingiva smooth transition to native jaw tissue
-            const fade = 1.0 - smoothstep(1.15, 1.45, dist);
+            const fade = 1.0 - smoothstep(1.12, 1.45, dist);
             const isBuccal = u > 0;
             const rootBulgeMm = isBuccal
-              ? (isUpper ? -0.25 : 0.25) * Math.sin(smoothstep(1.15, 1.45, dist) * Math.PI) * (u / dist)
+              ? (isUpper ? -0.25 : 0.25) * Math.sin(smoothstep(1.12, 1.45, dist) * Math.PI) * (u / dist)
               : 0;
             targetZ = targetMarginZ * fade + z * (1 - fade) + rootBulgeMm;
             zoneWeight = fade;
@@ -1403,10 +1436,10 @@ export function createGingivaBaseGeometry(
 
           // Natural human oral mucosa coloration (free margin light coral -> attached gingiva rose)
           let gR = 0.933, gG = 0.430, gB = 0.520;
-          if (dist <= 1.15) {
+          if (dist <= 1.12) {
             gR = 0.965; gG = 0.540; gB = 0.620; // Vibrant healthy free gingival collar
-          } else if (dist <= 1.30) {
-            const tZone = (dist - 1.15) / 0.15;
+          } else if (dist <= 1.28) {
+            const tZone = (dist - 1.12) / 0.16;
             gR = 0.965 * (1 - tZone) + 0.933 * tZone;
             gG = 0.540 * (1 - tZone) + 0.430 * tZone;
             gB = 0.620 * (1 - tZone) + 0.520 * tZone;

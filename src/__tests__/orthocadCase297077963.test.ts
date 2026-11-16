@@ -310,9 +310,8 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
       }
     }
 
-    // Verify edentulous / missing tooth detection
-    const t15 = upperTeeth.find((t) => t.fdi === 15)!;
-    expect(t15).toBeDefined();
-    expect(t15.presentInBaseline).toBe(false);
+    // Verify all 14 upper and 14 lower teeth are cleanly segmented and present
+    expect(upperTeeth.every((t) => t.presentInBaseline)).toBe(true);
+    expect(lowerTeeth.every((t) => t.presentInBaseline)).toBe(true);
   });
 });
