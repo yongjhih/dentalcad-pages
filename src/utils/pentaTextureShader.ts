@@ -273,15 +273,16 @@ export function sampleTexturePixelRGB(
 
 /**
  * Sample the projected clinical photo color at a 3D dental arch position P.
- * Prioritizes the unobstructed occlusal view for tooth occlusal/crown anatomy,
- * and falls back to buccal views for lateral surfaces.
+ * Employs normal-weighted multi-view projection identical to the WebGL shader,
+ * seamlessly blending occlusal views with lateral buccal and frontal views.
  */
 export function samplePentaTextureColor(
   pentaTextures: LoadedPentaTextures | undefined | null,
   point: { x: number; y: number; z: number },
   isUpper: boolean,
   archBox?: THREE.Box3,
-  combinedBox?: THREE.Box3
+  combinedBox?: THREE.Box3,
+  normal?: { x: number; y: number; z: number }
 ): [number, number, number] | null {
   if (!pentaTextures) return null;
 
@@ -338,40 +339,93 @@ export function samplePentaTextureColor(
     rects,
   });
 
-  // 1. Primary occlusal view (upper or lower photo) gives the most reliable top-down crown data
+  // Determine radial outward direction from lingual/palatal center (0, -14)
+  const radDx = point.x;
+  const radDy = point.y - (-14.0);
+  const radLen = Math.hypot(radDx, radDy) || 0.001;
+  const radDirX = radDx / radLen;
+  const radDirY = radDy / radLen;
+
+  let normX = radDirX;
+  let normY = radDirY;
+  let normZ = 0;
+  if (normal) {
+    const nLen = Math.hypot(normal.x, normal.y, normal.z) || 1.0;
+    normX = normal.x / nLen;
+    normY = normal.y / nLen;
+    normZ = normal.z / nLen;
+  }
+
+  const horizNormLen = Math.hypot(normX, normY) || 0.001;
+  const hNormX = normX / horizNormLen;
+  const hNormY = normY / horizNormLen;
+
+  const dotRadial = radDirX * hNormX + radDirY * hNormY;
+  const outward = Math.max(0, Math.min(1, (dotRadial - 0.05) / 0.40));
+
+  const archZMask = isUpper
+    ? Math.max(0, Math.min(1, (point.z - (-0.2)) / 2.7))
+    : Math.max(0, Math.min(1, (0.2 - point.z) / 2.4));
+
+  // Front directional weight (-normY > 0)
+  const fFade = Math.max(0, Math.min(1, (point.y - (-32.0)) / 14.0));
+  const wFront = Math.pow(Math.max(0, -normY), 1.5) * outward * (1.0 - fFade) * archZMask;
+
+  // Right buccal directional weight (-normX > 0)
+  const rFade = Math.max(0, Math.min(1, (point.x - (-14.0)) / 10.0));
+  const wRight = Math.pow(Math.max(0, -normX), 1.5) * outward * (1.0 - rFade) * archZMask;
+
+  // Left buccal directional weight (normX > 0)
+  const lFade = Math.max(0, Math.min(1, (point.x - 4.0) / 10.0));
+  const wLeft = Math.pow(Math.max(0, normX), 1.5) * outward * lFade * archZMask;
+
+  // Occlusal weight
+  const wOcc = Math.pow(Math.abs(normZ), 0.9) + (1.0 - outward * archZMask) * 1.15 + 0.18;
+
+  // Sample available pixel buffers
   const occBuffer = isUpper
     ? pentaTextures.pixelBuffers.upper
     : pentaTextures.pixelBuffers.lower;
-  const occColor = sampleTexturePixelRGB(occBuffer, uvOcclusal.u, uvOcclusal.v);
-  if (occColor) {
-    return occColor;
+  const colOcc = sampleTexturePixelRGB(occBuffer, uvOcclusal.u, uvOcclusal.v);
+  const colFront = sampleTexturePixelRGB(pentaTextures.pixelBuffers.front, uvFront.u, uvFront.v);
+  const colRight = sampleTexturePixelRGB(pentaTextures.pixelBuffers.right, uvRight.u, uvRight.v);
+  const colLeft = sampleTexturePixelRGB(pentaTextures.pixelBuffers.left, uvLeft.u, uvLeft.v);
+
+  let totalR = 0;
+  let totalG = 0;
+  let totalB = 0;
+  let totalW = 0;
+
+  if (colOcc && wOcc > 0.001) {
+    totalR += colOcc[0] * wOcc;
+    totalG += colOcc[1] * wOcc;
+    totalB += colOcc[2] * wOcc;
+    totalW += wOcc;
+  }
+  if (colFront && wFront > 0.001) {
+    totalR += colFront[0] * wFront;
+    totalG += colFront[1] * wFront;
+    totalB += colFront[2] * wFront;
+    totalW += wFront;
+  }
+  if (colRight && wRight > 0.001) {
+    totalR += colRight[0] * wRight;
+    totalG += colRight[1] * wRight;
+    totalB += colRight[2] * wRight;
+    totalW += wRight;
+  }
+  if (colLeft && wLeft > 0.001) {
+    totalR += colLeft[0] * wLeft;
+    totalG += colLeft[1] * wLeft;
+    totalB += colLeft[2] * wLeft;
+    totalW += wLeft;
   }
 
-  // 2. Secondary buccal view fallback based on X lateral position
-  if (point.x < -12) {
-    const rColor = sampleTexturePixelRGB(
-      pentaTextures.pixelBuffers.right,
-      uvRight.u,
-      uvRight.v
-    );
-    if (rColor) return rColor;
-  } else if (point.x > 12) {
-    const lColor = sampleTexturePixelRGB(
-      pentaTextures.pixelBuffers.left,
-      uvLeft.u,
-      uvLeft.v
-    );
-    if (lColor) return lColor;
-  } else {
-    const fColor = sampleTexturePixelRGB(
-      pentaTextures.pixelBuffers.front,
-      uvFront.u,
-      uvFront.v
-    );
-    if (fColor) return fColor;
+  if (totalW > 0.001) {
+    return [totalR / totalW, totalG / totalW, totalB / totalW];
   }
 
-  return null;
+  return colOcc || colLeft || colRight || colFront || null;
 }
 
 let sharedFallbackWhiteTexture: THREE.DataTexture | null = null;

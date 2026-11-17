@@ -686,12 +686,12 @@ export function segmentArchGeometryTeeth(
 
     const clinicalCrownH =
       seed.morphology === 'molar1' || seed.morphology === 'molar2'
-        ? 7.2
+        ? 4.6
         : seed.morphology === 'premolar'
-        ? 7.8
+        ? 4.8
         : seed.morphology === 'canine'
-        ? 9.2
-        : 8.8;
+        ? 6.0
+        : 5.4;
 
     let zOcclusal = isUpper ? meshMinZ + 0.8 : meshMaxZ - 0.8;
     let zCervical = isUpper ? zOcclusal + clinicalCrownH : zOcclusal - clinicalCrownH;
@@ -938,10 +938,10 @@ export function extractToothCrownGeometry(
   const cx = tooth.center.x;
   const cy = tooth.center.y;
   const cz = tooth.center.z;
-  const rx = Math.max(3.2, tooth.radiusXY.rx * 1.15);
-  const ry = Math.max(3.2, tooth.radiusXY.ry * 1.15);
+  const rx = Math.max(3.0, tooth.radiusXY.rx * 1.08);
+  const ry = Math.max(3.0, tooth.radiusXY.ry * 1.08);
   const isUpper = tooth.isUpper;
-  const zCerv = tooth.zCervical + (isUpper ? 0.8 : -0.8);
+  const zCerv = tooth.zCervical;
 
   const index = sourceGeom.getIndex();
   const triPositions: number[] = [];
@@ -969,7 +969,16 @@ export function extractToothCrownGeometry(
     const dy = my - cy;
     const u = (dx * cosA + dy * sinA) / rx;
     const v = (-dx * sinA + dy * cosA) / ry;
-    if (u * u + v * v > 1.18) return;
+    if (u * u + v * v > 1.15) return;
+
+    // Compute triangle normal vector for accurate 3D photo projection
+    const abx = v1.x - v0.x, aby = v1.y - v0.y, abz = v1.z - v0.z;
+    const acx = v2.x - v0.x, acy = v2.y - v0.y, acz = v2.z - v0.z;
+    let nX = aby * acz - abz * acy;
+    let nY = abz * acx - abx * acz;
+    let nZ = abx * acy - aby * acx;
+    const nLen = Math.hypot(nX, nY, nZ) || 1.0;
+    const triNorm = { x: nX / nLen, y: nY / nLen, z: nZ / nLen };
 
     // Check optical enamel / gingival color if available
     let triangleColor: [number, number, number] | null = null;
@@ -982,7 +991,7 @@ export function extractToothCrownGeometry(
         origColAttr.getZ(i0),
       ];
       const pEnamel = computeEnamelProbability(triangleColor[0], triangleColor[1], triangleColor[2]);
-      if (pEnamel < 0.15 && (triangleColor[0] - (triangleColor[1] + triangleColor[2]) * 0.5) > 0.18) {
+      if (pEnamel < 0.20 || (triangleColor[0] - (triangleColor[1] + triangleColor[2]) * 0.5) > 0.15) {
         isGingivalTissue = true;
       }
     } else if (options?.pentaTextures) {
@@ -991,30 +1000,31 @@ export function extractToothCrownGeometry(
         { x: mx, y: my, z: mz },
         isUpper,
         options.archBox || undefined,
-        options.combinedBox || undefined
+        options.combinedBox || undefined,
+        triNorm
       );
       if (triangleColor) {
         const pEnamel = computeEnamelProbability(triangleColor[0], triangleColor[1], triangleColor[2]);
-        if (pEnamel < 0.15 && (triangleColor[0] - (triangleColor[1] + triangleColor[2]) * 0.5) > 0.18) {
+        if (pEnamel < 0.20 || (triangleColor[0] - (triangleColor[1] + triangleColor[2]) * 0.5) > 0.15) {
           isGingivalTissue = true;
         }
       }
     }
 
     // Cervical cutoff: Scalloped 3D CEJ boundary guided by tooth curvature & texture/color
-    // In human dentition, mesial and distal interdental papillae rise occlusally by 1.5 - 2.0mm,
+    // In human dentition, mesial and distal interdental papillae rise occlusally by 1.2 - 1.6mm,
     // while buccal and lingual margins dip apically to encompass full facial enamel.
     const angleInTooth = Math.atan2(v, u);
     const papillaWave = Math.pow(Math.sin(angleInTooth), 2);
-    const papillaLift = isUpper ? -1.6 * papillaWave : 1.6 * papillaWave;
+    const papillaLift = isUpper ? -1.4 * papillaWave : 1.4 * papillaWave;
     const localCervZ = zCerv + papillaLift;
 
-    if (isGingivalTissue && (u * u + v * v > 0.55 || (isUpper ? mz > localCervZ - 1.0 : mz < localCervZ + 1.0))) {
+    if (isGingivalTissue && (u * u + v * v > 0.35 || (isUpper ? mz > localCervZ - 0.4 : mz < localCervZ + 0.4))) {
       return;
     }
 
     if (isUpper ? mz > localCervZ : mz < localCervZ) {
-      if (isGingivalTissue || (isUpper ? mz > localCervZ + 1.2 : mz < localCervZ - 1.2)) {
+      if (isGingivalTissue || (isUpper ? mz > localCervZ + 0.6 : mz < localCervZ - 0.6)) {
         return;
       }
     }
@@ -1028,9 +1038,9 @@ export function extractToothCrownGeometry(
 
     if (options?.pentaTextures) {
       // Sample patient's clinical photo colors directly onto the extracted tooth crown vertices!
-      const c0 = samplePentaTextureColor(options.pentaTextures, v0, isUpper, options.archBox || undefined, options.combinedBox || undefined);
-      const c1 = samplePentaTextureColor(options.pentaTextures, v1, isUpper, options.archBox || undefined, options.combinedBox || undefined);
-      const c2 = samplePentaTextureColor(options.pentaTextures, v2, isUpper, options.archBox || undefined, options.combinedBox || undefined);
+      const c0 = samplePentaTextureColor(options.pentaTextures, v0, isUpper, options.archBox || undefined, options.combinedBox || undefined, triNorm);
+      const c1 = samplePentaTextureColor(options.pentaTextures, v1, isUpper, options.archBox || undefined, options.combinedBox || undefined, triNorm);
+      const c2 = samplePentaTextureColor(options.pentaTextures, v2, isUpper, options.archBox || undefined, options.combinedBox || undefined, triNorm);
       if (c0 && c1 && c2) {
         triColors.push(c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c2[0], c2[1], c2[2]);
       } else if (origColAttr) {
@@ -1300,7 +1310,7 @@ export function createGingivaBaseGeometry(
             maxRecessWeight = weight;
             // Anatomical alveolar ridge saddle (鞍狀牙脊): rounded convex dome across the crest, NOT flat or hollow!
             // Crest height bridges flush with adjacent gingival margin line
-            const crestH = (isUpper ? 1 : -1) * 2.3;
+            const crestH = (isUpper ? 1 : -1) * (t.morphology === 'molar1' || t.morphology === 'molar2' ? 3.4 : 3.6);
             const zCrest = t.zOcclusal + crestH;
             const domeSag = (isUpper ? 0.35 : -0.35) * Math.min(1.0, u * u * 0.45 + v * v * 0.25);
             targetRidgeZ = zCrest + domeSag;
