@@ -363,24 +363,20 @@ export function samplePentaTextureColor(
   const dotRadial = radDirX * hNormX + radDirY * hNormY;
   const outward = Math.max(0, Math.min(1, (dotRadial - 0.05) / 0.40));
 
-  const archZMask = isUpper
-    ? Math.max(0, Math.min(1, (point.z - (-0.2)) / 2.7))
-    : Math.max(0, Math.min(1, (0.2 - point.z) / 2.4));
-
   // Front directional weight (-normY > 0)
   const fFade = Math.max(0, Math.min(1, (point.y - (-32.0)) / 14.0));
-  const wFront = Math.pow(Math.max(0, -normY), 1.5) * outward * (1.0 - fFade) * archZMask;
+  const wFront = Math.pow(Math.max(0, -normY), 1.5) * outward * (1.0 - fFade);
 
   // Right buccal directional weight (-normX > 0)
   const rFade = Math.max(0, Math.min(1, (point.x - (-14.0)) / 10.0));
-  const wRight = Math.pow(Math.max(0, -normX), 1.5) * outward * (1.0 - rFade) * archZMask;
+  const wRight = Math.pow(Math.max(0, -normX), 1.5) * outward * (1.0 - rFade);
 
   // Left buccal directional weight (normX > 0)
   const lFade = Math.max(0, Math.min(1, (point.x - 4.0) / 10.0));
-  const wLeft = Math.pow(Math.max(0, normX), 1.5) * outward * lFade * archZMask;
+  const wLeft = Math.pow(Math.max(0, normX), 1.5) * outward * lFade;
 
   // Occlusal weight
-  const wOcc = Math.pow(Math.abs(normZ), 0.9) + (1.0 - outward * archZMask) * 1.15 + 0.18;
+  const wOcc = Math.pow(Math.abs(normZ), 0.9) + (1.0 - outward) * 1.15 + 0.18;
 
   // Sample available pixel buffers
   const occBuffer = isUpper
@@ -600,20 +596,15 @@ export function createPentaTexturedMaterial(params: {
           vec2 horizNorm = normalize(N.xy + vec2(0.0001));
           float outward = smoothstep(0.05, 0.45, dot(radialDir, horizNorm));
 
-          // Guard against closed-bite overlap near the occlusal plane (Z ≈ 0) in side/front views
-          float archZMask = uIsUpper > 0.5
-            ? smoothstep(-0.2, 2.5, P.z)
-            : smoothstep(0.2, -2.2, P.z);
-
           // Directional weights:
           // Front: Anterior is -Y (labial faces -Y so -N.y > 0)
-          float wFront = pow(max(0.0, -N.y), 1.5) * outward * (1.0 - smoothstep(-32.0, -18.0, P.y)) * archZMask * maskFront;
+          float wFront = pow(max(0.0, -N.y), 1.5) * outward * (1.0 - smoothstep(-32.0, -18.0, P.y)) * maskFront;
           // Right Buccal: Patient Right is -X (buccal faces -X so -N.x > 0)
-          float wRight = pow(max(0.0, -N.x), 1.5) * outward * (1.0 - smoothstep(-14.0, -4.0, P.x)) * archZMask * maskRight;
+          float wRight = pow(max(0.0, -N.x), 1.5) * outward * (1.0 - smoothstep(-14.0, -4.0, P.x)) * maskRight;
           // Left Buccal: Patient Left is +X (buccal faces +X so N.x > 0)
-          float wLeft  = pow(max(0.0,  N.x), 1.5) * outward * smoothstep( 4.0,  14.0, P.x) * archZMask * maskLeft;
+          float wLeft  = pow(max(0.0,  N.x), 1.5) * outward * smoothstep( 4.0,  14.0, P.x) * maskLeft;
           // Occlusal: Top/bottom occlusal table + lingual/palatal anatomy
-          float wOcc   = (pow(abs(N.z), 0.9) + (1.0 - outward * archZMask) * 1.15 + 0.18) * maskOcc;
+          float wOcc   = (pow(abs(N.z), 0.9) + (1.0 - outward) * 1.15 + 0.18) * maskOcc;
 
           float totalW = wFront + wRight + wLeft + wOcc;
           vec3 fallbackColor = vec3(0.88, 0.78, 0.74);

@@ -52,6 +52,13 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
       console.log(`Tooth #${t.fdi} extracted crown vertices: ${vertCount}`);
     }
 
+    console.log('--- Upper Tooth Crown Extraction ---');
+    for (const t of upperTeeth) {
+      const crown = extractToothCrownGeometry(upperGeom, t);
+      const vertCount = crown.getAttribute('position') ? crown.getAttribute('position').count : 0;
+      console.log(`Upper Tooth #${t.fdi} extracted crown vertices: ${vertCount}`);
+    }
+
     // Test deleting a lower molar (e.g. 36 or 46) and upper incisor (11) on real scan
     console.log('--- Test Deleting Tooth #36 on Real Scan ---');
     const gingivaLowerDeleted36 = createGingivaBaseGeometry(
