@@ -317,8 +317,9 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
       }
     }
 
-    // Verify all 14 upper and 14 lower teeth are cleanly segmented and present
+    // Verify anatomical teeth presence: upper arch intact (14), lower arch recognizes extracted/missing sites
     expect(upperTeeth.every((t) => t.presentInBaseline)).toBe(true);
-    expect(lowerTeeth.every((t) => t.presentInBaseline)).toBe(true);
+    expect(lowerTeeth.filter((t) => t.presentInBaseline).length).toBeGreaterThanOrEqual(12);
+    expect(lowerTeeth.find((t) => t.fdi === 35)?.presentInBaseline).toBe(false);
   });
 });

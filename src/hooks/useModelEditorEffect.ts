@@ -242,12 +242,13 @@ export function useModelEditorEffect({
             side: THREE.DoubleSide,
             wireframe: settings.wireframeOverlay || settings.shadingMode === 'wireframe',
             polygonOffset: true,
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -2,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -4,
           });
           mat.clippingPlanes = clippingPlanes;
 
           toothMesh = new THREE.Mesh(crownGeom, mat);
+          toothMesh.renderOrder = 2;
           toothMesh.name = `tooth-${t.fdi}`;
           toothMesh.userData = {
             isNativeTooth: true,
@@ -264,12 +265,13 @@ export function useModelEditorEffect({
           const mat = toothMesh.material as THREE.MeshPhysicalMaterial;
           mat.color.setHex(0xffffff);
           mat.emissive.setHex(isSelected ? 0x8b5cf6 : 0x000000);
-          mat.emissiveIntensity = isSelected ? 0.32 : 0;
+          mat.emissiveIntensity = isSelected ? 0.35 : 0;
           mat.wireframe = settings.wireframeOverlay || settings.shadingMode === 'wireframe';
           mat.clippingPlanes = clippingPlanes;
           mat.polygonOffset = true;
-          mat.polygonOffsetFactor = -1;
-          mat.polygonOffsetUnits = -2;
+          mat.polygonOffsetFactor = -2;
+          mat.polygonOffsetUnits = -4;
+          toothMesh.renderOrder = 2;
         }
 
         const ox = edit && !isDeleted ? edit.offsetMm.x : 0;
@@ -283,7 +285,7 @@ export function useModelEditorEffect({
         toothMesh.scale.setScalar(scale);
 
         // Discrete tooth object visibility:
-        // - Hidden if deleted
+        // - Hidden if deleted or not present in baseline
         // - Shown if moved (displaced from socket)
         // - Shown if selected (with emissive purple highlight)
         // - Shown if gingiva base is hidden (!showGingiva)
@@ -291,6 +293,7 @@ export function useModelEditorEffect({
         const shouldBeVisible =
           showTeeth &&
           !isDeleted &&
+          t.presentInBaseline &&
           (isMoved || isSelected || !showGingiva);
 
         toothMesh.visible = shouldBeVisible;

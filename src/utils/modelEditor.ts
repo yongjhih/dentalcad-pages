@@ -672,6 +672,8 @@ export function segmentArchGeometryTeeth(
     }
   }
 
+  const assignedTeeth: { fdi: number; x: number; y: number; z: number }[] = [];
+
   return seeds.map((seed) => {
     const s = seed.sParam;
     const absS = Math.abs(s);
@@ -706,8 +708,16 @@ export function segmentArchGeometryTeeth(
 
     // Refine tooth centroid & occlusal height from actual coronal surface summits
     if (coronalCandidates.length >= 24) {
-      const rSearch = 6.8;
-      const nearCoronal = coronalCandidates.filter(
+      // Exclude vertices that have already been assigned to an earlier neighboring tooth summit
+      const availableCoronal = coronalCandidates.filter((v) => {
+        for (const a of assignedTeeth) {
+          if (Math.hypot(v.x - a.x, v.y - a.y) < 4.8) return false;
+        }
+        return true;
+      });
+
+      const rSearch = 6.2;
+      const nearCoronal = availableCoronal.filter(
         (v) => Math.hypot(v.x - cx, v.y - cy) <= rSearch
       );
 
@@ -755,23 +765,30 @@ export function segmentArchGeometryTeeth(
           const refinedX = sumW > 0 ? sumX / sumW : cx;
           const refinedY = sumW > 0 ? sumY / sumW : cy;
           const shift = Math.hypot(refinedX - cx, refinedY - cy);
+          const isPeakHighEnough = isUpper ? peakZ <= meshMinZ + 4.0 : peakZ >= meshMaxZ - 4.0;
+          const collidesWithAssigned = assignedTeeth.some(
+            (a) => Math.hypot(refinedX - a.x, refinedY - a.y) < 4.8
+          );
 
-          // Tooth summit confirmed within reasonable biological deviation (< 6.2 mm)
-          if (shift < 6.2) {
+          // Tooth summit confirmed within reasonable biological deviation and height
+          if (shift < 5.8 && isPeakHighEnough && !collidesWithAssigned) {
             cx = refinedX;
             cy = refinedY;
             zOcclusal = Number(peakZ.toFixed(2));
             zCervical = Number(
               (isUpper ? peakZ + clinicalCrownH : peakZ - clinicalCrownH).toFixed(2)
             );
-            // If texture sampling confirms this site has only red/pink mucosal tissue and no enamel crown,
-            // mark as edentulous/missing baseline site
             if (options?.pentaTextures && maxEnamel < 0.20) {
               presentInBaseline = false;
             } else {
               presentInBaseline = true;
+              assignedTeeth.push({ fdi: seed.fdi, x: cx, y: cy, z: zOcclusal });
             }
+          } else {
+            presentInBaseline = false;
           }
+        } else {
+          presentInBaseline = false;
         }
       } else {
         // Insufficient coronal vertices: edentulous or missing site in baseline scan
@@ -990,6 +1007,9 @@ export function extractToothCrownGeometry(
   if (!sourceGeom) {
     return createLibraryToothGeometry(tooth.morphology, tooth.isUpper);
   }
+  if (!tooth.presentInBaseline) {
+    return new THREE.BufferGeometry();
+  }
 
   const posAttr = sourceGeom.getAttribute('position');
   if (!posAttr) {
@@ -1042,11 +1062,11 @@ export function extractToothCrownGeometry(
     }
 
     const maxRadiusXY = Math.max(
-      tooth.morphology === 'molar1' || tooth.morphology === 'molar2' ? 6.2 : tooth.morphology === 'premolar' ? 5.2 : 5.0,
-      Math.max(rx, ry) * 1.18
+      tooth.morphology === 'molar1' || tooth.morphology === 'molar2' ? 8.2 : tooth.morphology === 'premolar' ? 6.8 : 6.2,
+      Math.max(rx, ry) * 1.35
     );
     const clinicalCrownH = Math.abs(tooth.zCervical - tooth.zOcclusal);
-    const maxDepthZ = clinicalCrownH + 0.6;
+    const maxDepthZ = Math.max(clinicalCrownH + 1.2, 7.5);
 
     const visited = new Uint8Array(triCount);
     const selectedTris: number[] = [];
