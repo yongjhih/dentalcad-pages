@@ -1,111 +1,81 @@
 # AI Agent Implementation Prompt — DentalCAD Pages
 
-Use this prompt to instruct an autonomous coding agent (Claude Code, Antigravity, Cursor, Codex, etc.) to build or extend **DentalCAD Pages**—a 100% client-side, Zero-PHI **Universal Intraoral Scanner 3D CAD, 6-DOF Virtual Articulator, 3D Model Diff & Tooth Editor Workstation**.
+Use this prompt to instruct an autonomous AI coding agent to design, build, or extend **DentalCAD Pages**—a 100% client-side, Zero-PHI **Universal Intraoral Scanner 3D CAD, 6-DOF Virtual Articulator, 3D Model Diff & Interactive Tooth Editor Workstation**.
 
 ---
 
-## Context Pointers (Read Before Acting)
+## Context Pointers
 
-Reach for these authoritative files on demand—do not guess contracts or visual tokens they already define:
+Read these documents before making architectural or visual decisions:
 
-1. **Product scope, users, and Zero-PHI goals** → read [`PRODUCT.md`](./PRODUCT.md) before designing features or copy.
-2. **Exact algorithms, coordinate frames, TypeScript types, URL params, and acceptance bar** → read [`SPEC.md`](./SPEC.md) before implementing any module.
-3. **Color palette, typography (`tabular-nums`), spacing, and Impeccable visual craft rules** → read [`DESIGN.md`](./DESIGN.md) before writing or styling UI components.
-
----
-
-## Mission
-
-Implement **DentalCAD Pages** (`dentalcad-pages`) as a static, zero-backend React 18 + TypeScript + Vite + Tailwind CSS + Three.js web application structured as an npm workspaces monorepo (`@dentalcad-pages/core` and `@dentalcad-pages/viewer`), deployable to GitHub Pages with full unit/integration test coverage and a compliant static WebMCP endpoint (`mcp.html`).
+1. **Product proposition, users, and positioning** → [`PRODUCT.md`](./PRODUCT.md)
+2. **Functional requirements, clinical conventions, and acceptance criteria** → [`SPEC.md`](./SPEC.md)
+3. **Visual design principles and workstation aesthetic** → [`DESIGN.md`](./DESIGN.md)
 
 ---
 
-## Non-Negotiable Invariants
+## Mission & Technical Freedom
 
-Enforce every invariant below across all phases:
+Deliver a complete, production-ready, static client-side web application satisfying every requirement in [`SPEC.md`](./SPEC.md).
 
-1. **Zero-PHI by Construction**: Bundle zero real patient `.stl`, `.xml`, `.pdf`, or clinical photo files in the repository or `dist/`. Boot into an in-memory procedural 14-tooth full-arch calibration sandbox (`DEMO-ARCH-01`). Persist user-uploaded scans strictly in local browser `IndexedDB` (`DentalCAD_CaseDB`) and default the PHI anonymization mask to **ON**.
-2. **Headless Core Separation**: Keep `packages/core` (`@dentalcad-pages/core`) 100% free of React imports so every dental math, shader, parser, diff, and editor engine runs headless in Vitest and external frameworks.
-3. **Canonical Anatomical Coordinate Frame (`mm`)**:
-   - `+X` = Patient Left (Q2/Q3), `-X` = Patient Right (Q1/Q4), Midline `X ≈ 0`
-   - `-Y` = Anterior Incisors (`≈ -43 to -47 mm`), `+Y` = Posterior Molars (`≈ +5 to +11 mm`)
-   - `+Z` = Superior (Maxilla), `-Z` = Inferior (Mandible), Occlusal Plane `Z ≈ 0`
-   - TMJ Intercondylar Hinge Axis = `(Y = +42 mm, Z = +28 mm)` (posterior to molars, superior to occlusal plane)
-4. **Anatomically Intact 3D Tooth Segmentation**:
-   - Segment 28 FDI teeth (`#11–#17`, `#21–#27`, `#31–#37`, `#41–#47`) with **Spatial Peak Exclusion** (`>= 4.8 mm` minimum distance between claimed summits) so neighboring FDI seeds never split one physical tooth into two halves, and edentulous/extracted gaps are accurately flagged `presentInBaseline = false`.
-   - Extract native tooth crowns via **surface manifold connected region growing** from the coronal summit, stopping optically at gingival mucosa (`pEnamel < 0.22 && redness > 0.12`). Emit only the anatomical crown shell (no flat horizontal floor caps).
-   - Render discrete native crowns with `polygonOffset: true`, `polygonOffsetFactor: -2`, `polygonOffsetUnits: -4`, `renderOrder: 2` and mount lower native/placed teeth inside the articulated mandibular transform group so picking and rendering stay locked when the bite opens.
-5. **Unobstructed 5-View Photo Projection**: Weight Front, Right Buccal, Left Buccal, Upper Occlusal, and Lower Occlusal photo projections strictly by surface normal alignment after automatic white-background silhouette cropping—apply no `archZMask` cutoff that blanks out tooth crowns.
-6. **GPU Resource Hygiene**: Cache unedited source positions in `geometry.userData.origEditPos`, cache mesh adjacency and extracted crowns per arch/case, and dispose every replaced `BufferGeometry`, `Material`, `Texture`, and object URL.
-7. **Clinical Visual Craft**: Follow [`DESIGN.md`](./DESIGN.md)—use `tabular-nums` for all numeric readouts, clean high-contrast Dark/Light themes, and bilingual `en` / `zh-TW` copy via `tr(locale, zh, en)`.
+**You own the technical implementation.** You are free to choose the frameworks, 3D rendering stack, shader strategy, geometry processing algorithms, state management, and directory layout that best deliver clinical accuracy, maintainability, and 60fps responsiveness—provided all product boundaries and acceptance criteria below are met.
 
 ---
 
-## Ordered Implementation Phases
+## Non-Negotiable Product Invariants
 
-Execute phases in order. Finish every item in a phase's completion criterion before advancing to the next phase.
+1. **Zero-PHI & Pure Browser Execution**: Never commit or bundle real patient scans, prescriptions, or photos in the repository or production build. Boot into a realistic synthetic dual-arch calibration model, process all user files exclusively in-browser with local persistence, and enable PHI anonymization by default.
+2. **Core / UI Separation**: Keep dental math, parsing, biomechanics, geometry analysis, and editing logic decoupled from the UI layer so core logic is independently testable and reusable.
+3. **Clinical Accuracy First**:
+   - Preserve original scanner occlusion coordinates, anatomical left/right/anterior/posterior orientation, and exact millimeter/degree units.
+   - Drive mandibular opening from an anatomically posterior-superior TMJ hinge axis with condylar translation rather than naive center rotation, and keep all lower tooth objects synchronized with the moving mandible.
+4. **Intact Anatomical Tooth Selection & Edentulous Handling**:
+   - Selecting any physical tooth must encompass the entire anatomical crown smoothly up to the scalloped gingival margin—with no flat horizontal cutoffs, missing halves, floating fragments, or rendering flicker.
+   - Adjacent tooth positions must never fight over the same physical cusp; genuine missing/extracted spaces must be recognized as edentulous sites rather than slicing a neighboring tooth.
+   - Deleting or displacing a tooth must yield a smooth healed mucosal alveolar ridge without craters or damage to adjacent teeth.
+5. **Unobstructed Multi-View Photo Texturing**: Project clinical multi-view photos cleanly across anterior, buccal, and occlusal tooth crowns without masking out crown surfaces, and allow concurrent overlay with occlusal contact heatmaps.
+6. **Clinical Workstation Craft**: Follow [`DESIGN.md`](./DESIGN.md)—restraint over marketing fluff, tabular numerals for all measurements, bilingual (`en` / `zh-TW`) support, Dark/Light themes, and responsive desktop/mobile layouts.
 
-### Phase 1 — Monorepo Scaffold, Canonical Types & Zero-PHI Data Layer
-- Configure Vite + React 18 + TypeScript + Tailwind CSS + Vitest (`happy-dom` / `jsdom`) and npm workspaces (`packages/core`, `packages/viewer`).
-- Define all domain contracts in `src/types/dental.ts` per [`SPEC.md` §2–§3](./SPEC.md).
-- Implement:
-  - Procedural 14-tooth upper & lower arch generator (`src/utils/proceduralArch.ts`) with distinct tooth morphologies, continuous Hermite CEJ transitions, scalloped interdental papillae, and clamped *juga alveolaria* (`sinAngle >= 0`).
-  - Browser-native ZIP extractor (`src/utils/zipExtractor.ts`) using Central Directory parsing + `DecompressionStream('deflate-raw')` with multi-ZIP deduplication.
-  - Multi-vendor scanner parser (`src/data/caseData.ts`), `IndexedDB` persistence (`src/utils/caseStorage.ts`), PHI anonymizer (`src/utils/anonymize.ts`), and EN/`zh-TW` i18n (`src/utils/i18n.ts`).
-- **Completion Criterion**: `DEMO-ARCH-01` builds in memory with 0 network calls; ZIP extraction, vendor detection, IndexedDB CRUD, and PHI anonymization pass unit tests.
+---
 
-### Phase 2 — 3D Clinical Viewport & 5-View Photo Projection Shader
-- Build `DentalViewer3D.tsx` + `meshLoader.ts` with 6 shading modes (`texture`, `enamel`, `plaster`, `normal`, `wireframe`, `translucent`), 6 orthodontic camera presets (`front`, `upper`, `lower`, `right`, `left`, `isometric`), multi-axis clipping planes (`x/y/z`), independent arch toggles, and live FPS/triangle telemetry.
-- Implement `src/utils/pentaTextureShader.ts`: offscreen silhouette crop (`computeImageContentInfo`), normal-weighted 5-view WebGL shader, and matching CPU `samplePentaTextureColor()`.
-- **Completion Criterion**: 5-view photo projection renders cleanly across anterior, buccal, and occlusal crowns with zero Z-mask blindspots; `pentaTextureShader.test.ts` passes.
+## Suggested Delivery Milestones
 
-### Phase 3 — 6-DOF Virtual Articulator, Occlusogram & Digital Caliper
-- Implement `src/utils/articulatorKinematics.ts`: all 7 modes (`hinge`, `protrusion`, `lateral_left`, `lateral_right`, `chewing`, `parallel`, `compound`), 4 Posselt/guidance presets + custom cubic Bezier solver, and `CompoundStrokeMixer` UI + left vertical seekbar + spring-back 2D mandibular joystick + 3D trajectory gizmo.
-- Implement `src/utils/occlusogram.ts`: `96×96` upper/lower elevation maps, live clearance under 6-DOF transforms, clinical Red–Orange–Yellow–Green–Cyan shader (composable on top of photo textures), and `OcclusogramStats` telemetry.
-- Implement `src/utils/archMeasurements.ts`: automated U3–U3, L3–L3, U6–U6, L6–L6, Overjet, Overbite, midline deviation, and interactive 3D point-to-point digital caliper with ΔX/ΔY/ΔZ readout.
-- **Completion Criterion**: `articulatorKinematics.test.ts`, `occlusogram.test.ts`, and `archMeasurements.test.ts` pass; opening the bite moves the lower arch smoothly around `(Y=+42, Z=+28)` and dynamically clears occlusal contact heatmaps.
+Work iteratively from core foundations to interactive clinical workflows, verifying each milestone before moving on:
 
-### Phase 4 — 3D Model Diff Comparison
-- Implement `src/utils/modelDiff.ts`, `src/hooks/useModelDiffEffect.ts`, `ModelDiffPanel.tsx`, and `ViewportDiffBanner.tsx`: signed surface deviation heatmap, ghost overlay (`heatmap | overlay | both`), centroid auto-alignment + manual ΔX/ΔY/ΔZ offset, 3 simulated clinical presets, saved-case & custom STL comparison, and `ModelDiffStats` telemetry.
-- **Completion Criterion**: `modelDiff.test.ts` passes; RMSD, tolerance percentages, and signed color mapping match [`SPEC.md` §3.7](./SPEC.md).
+### Milestone 1 — Core Domain Engine & Zero-PHI Ingestion
+- Establish the decoupled core/UI project structure, static build pipeline, and automated test runner.
+- Implement the synthetic dual-arch startup sandbox, multi-vendor scanner bundle parser (`.stl`, `.xml`, clinical photos, `.pdf`, `.zip`), local browser persistence, and default-on PHI anonymization.
+- **Done when**: The app boots cleanly with zero external requests, loads local/ZIP bundles client-side, persists across reloads, and passes unit tests for parsing, storage, and anonymization.
 
-### Phase 5 — 3D Tooth & Model Editor (Discrete Native Teeth + Healed Gingiva Base)
-- Implement `src/utils/modelEditor.ts`, `src/hooks/useModelEditorEffect.ts`, `ModelEditorPanel.tsx`, and `ViewportEditorBanner.tsx`:
-  - 28-FDI segmentation with `4.8 mm` spatial peak exclusion and optical enamel edentulous detection.
-  - Surface manifold region growing crown extraction with optical scalloped CEJ stopping and zero flat floor caps.
-  - Anatomical gingiva base with healed mucosal alveolar ridge saddle on deleted/displaced sites and intact neighbor protection.
-  - Full interactive editing: 3D raycast picking, 28-FDI odontogram, rigid drag/rotate/scale, Delete/Restore (`Delete`/`Backspace`), Copy/Paste (`Ctrl/Cmd+C`, `Ctrl/Cmd+V`), Undo/Redo stack (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`), 6-morphology 3D Tooth Library with 3 clinical emergence profiles (`anatomical`, `ovate`, `implant`), and binary STL export.
-- **Completion Criterion**: `modelEditor.test.ts` passes; selecting any native tooth highlights the complete anatomical crown without Z-fighting or horizontal cutoffs; deleting a tooth produces a smooth healed mucosal ridge; edentulous gaps do not split adjacent teeth.
+### Milestone 2 — 3D Clinical Viewport & Multi-View Photo Projection
+- Build the interactive 3D dual-arch viewer with standard orthodontic camera presets, multiple clinical shading modes, independent arch controls, multi-axis cross-section clipping, and synchronized 5-view clinical photo gallery + 3D orthographic texture projection.
+- **Done when**: Large real-world STL scans render smoothly, clipping cuts all layers consistently, and 5-view photo textures align naturally across full crowns without blindspots.
 
-### Phase 6 — URL State Sync, Feature Showcase & Workstation Polish
-- Implement `src/utils/urlState.ts` and `src/utils/showcasePresets.ts` with full query-param parsing/serialization, `localStorage` fallback, `FeatureShowcaseModal` (`?showcase=1`), and standalone `public/features.html`.
-- Implement resizable desktop split sidebar (`320–880 px`), mobile `split | 3d | panel` layout, `Header`, `CaseDossier`, `PentaGallery`, `CadToolsPanel`, and `XmlInspector`.
-- **Completion Criterion**: `urlState.test.ts` and `DentalCADIntegration.test.tsx` pass; reloading preserves camera, active tab, theme, locale, and editor/diff/articulator states.
+### Milestone 3 — 6-DOF Virtual Articulator, Occlusogram & Biometrics
+- Implement physiological multi-mode mandibular kinematics (hinge, protrusion, lateral left/right, chewing, parallel, compound mixer) with adjustable biomechanical parameters, curve presets/editor, vertical open-bite seekbar, and direct 2D joystick.
+- Implement live dynamic Occlusogram bite-contact heatmap + balance telemetry, automated orthodontic arch metrics, and an interactive 3D point-to-point digital caliper.
+- **Done when**: Opening or translating the mandible updates both geometry and occlusal clearances dynamically in real time, and kinematic/occlusogram/measurement unit tests pass.
 
-### Phase 7 — WebMCP (`mcp.html`), `AskAiDrawer` & CI/CD
-- Author `mcp.html` (and sync `public/mcp.html`) with vendored `web/*.mjs` exposing the 5 WebMCP tools in [`SPEC.md` §3.10](./SPEC.md) and live `BroadcastChannel('dentalcad_mcp_channel')` control.
-- Wire `AskAiDrawer.tsx` to `127.0.0.1:8788` (`ai-proxy`) and handle incoming `DENTALCAD_MCP_CONTROL` events in `App.tsx`.
-- Configure `.github/workflows/deploy.yml` to run tests with LCOV coverage (`covpages`), build `dist/`, and deploy to GitHub Pages.
-- **Completion Criterion**: `npx ai-proxy doctor --dir .` passes with zero errors; WebMCP tools execute cleanly in browser.
+### Milestone 4 — 3D Model Diff Comparison
+- Implement signed surface deviation comparison against other saved cases, ad-hoc STLs, or built-in clinical simulation presets, with heatmap/ghost-overlay/combined modes, auto + manual alignment, and quantitative RMSD/tolerance telemetry.
+- **Done when**: Deviation colors, alignment controls, and statistics match [`SPEC.md` §3.7](./SPEC.md) and pass automated tests.
 
-### Phase 8 — End-to-End Verification Gate
-Run every check below and fix all failures before declaring completion:
+### Milestone 5 — Interactive 3D Tooth & Model Editor
+- Implement 28-FDI tooth segmentation (combining 3D geometry and optical photo cues when available), edentulous site recognition, complete anatomical crown extraction, healed alveolar ridge generation, rigid 3D transform/delete/restore, copy/paste, undo/redo, 3D tooth library placement with clinical emergence profiles, and edited STL export.
+- **Done when**: Selecting, moving, deleting, restoring, copying, placing, and exporting teeth all pass automated tests AND visual multi-angle open-bite inspection confirms intact crowns, clean healed ridges, and accurate missing-tooth detection.
 
-```bash
-# 1. All unit & integration tests (zero failures)
-npm run test:coverage
+### Milestone 6 — Shareable State, Showcase, WebMCP & Polish
+- Implement shareable URL state synchronization, interactive feature showcase, bilingual EN/`zh-TW` localization, Dark/Light clinical themes, resizable/mobile responsive layout, static WebMCP tool endpoint with live viewer control, and in-app AI assistant drawer.
+- **Done when**: Reloading restores URL/saved state accurately, integration tests pass, and static WebMCP validation succeeds.
 
-# 2. Strict TypeScript check + production bundle build
-npm run build
+---
 
-# 3. Verify zero real patient PHI in production output
-find dist -type f \( -name "*.stl" -o -name "*.xml" -o -name "*.pdf" \)
+## Final Verification Gate
 
-# 4. Visual self-test in headless/live Chrome (when real or procedural scan is available):
-#    - Open the bite (~38% excursion) so maxillary and mandibular arches separate cleanly
-#    - Enable 3D photo texture projection + 3D Model Editor
-#    - Select anterior (#11), canine (#23), premolar (#34), edentulous site (if any), and molar (#36/#46)
-#    - Inspect Frontal, Buccal, Occlusal, and Isometric snapshots to verify complete intact crowns and smooth healed sockets
-```
+Before concluding, verify every item below objectively:
 
-**Definition of Done**: Every automated test passes (`npm test`), `npm run build` exits `0`, `dist/` contains zero patient PHI files, every WebMCP check passes, and visual inspection confirms intact 3D tooth crowns, aligned textures, responsive 6-DOF articulation, and faithful adherence to [`DESIGN.md`](./DESIGN.md).
+1. **Automated Tests**: All unit and integration tests pass with zero failures.
+2. **Clean Production Build**: Static production bundle compiles with zero type or build errors.
+3. **Zero-PHI Audit**: Confirm the built static output contains zero real patient `.stl`, `.xml`, `.pdf`, or clinical photo files.
+4. **Visual Clinical Inspection (Open-Bite Multi-Angle)**: Render a dental scan with the mouth slightly opened (so upper and lower arches do not overlap) and photo texture projection enabled; inspect frontal, buccal, occlusal, and isometric angles across anterior, canine, premolar, molar, and any edentulous sites to confirm complete anatomical crown selection, accurate texture alignment, and clean socket healing.
+5. **AI Tool Interoperability**: Verify the static WebMCP endpoint passes compliance checks and communicates with the viewer cleanly.

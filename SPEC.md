@@ -1,210 +1,140 @@
-# DentalCAD Pages — Product & Technical Specification (`SPEC.md`)
+# DentalCAD Pages — Product Requirements & Specification (`SPEC.md`)
 
-> Authoritative functional, mathematical, architectural, and verification specification for **DentalCAD Pages** (`dentalcad-pages`).
-> - Product proposition & positioning: [`PRODUCT.md`](./PRODUCT.md)
-> - Visual design system & tokens: [`DESIGN.md`](./DESIGN.md)
-> - AI agent build instructions: [`prompt.md`](./prompt.md)
-
----
-
-## 1. System Architecture & Workspace Layout
-
-DentalCAD Pages is a **100% client-side, zero-backend** TypeScript + React 18 + Three.js application organized as an npm workspaces monorepo:
-
-```text
-dentalcad-pages/
-├── packages/
-│   ├── core/                     # @dentalcad-pages/core (ZERO React dependency)
-│   │   └── src/index.ts          # Re-exports types, kinematics, occlusogram, shaders, parsers, editor, diff, storage
-│   └── viewer/                   # @dentalcad-pages/viewer (React + Three.js workstation UI)
-│       └── src/index.ts          # Re-exports DentalViewer3D, panels, HUD banners, hooks
-├── src/
-│   ├── App.tsx                   # Host SPA shell, URL/storage state sync, split layout, modal/drawer wiring
-│   ├── types/dental.ts           # Canonical TypeScript data contracts
-│   ├── components/               # React workstation UI + DentalViewer3D + viewport/ HUD components
-│   ├── hooks/                    # useModelDiffEffect, useModelEditorEffect
-│   ├── utils/                    # Core algorithms (kinematics, occlusogram, modelEditor, modelDiff, shaders, zip, urlState...)
-│   ├── data/                     # Procedural fallback case registry & baked demo views
-│   └── __tests__/                # Integration & real-scan verification suites
-├── public/
-│   ├── features.html             # Standalone Feature Showcase landing page
-│   ├── mcp.html                  # Mirror of WebMCP endpoint for static build output
-│   ├── demo/                     # Procedural baked demo PNG assets (zero patient PHI)
-│   └── covpages/                 # Published LCOV coverage dashboard & badge
-├── mcp.html                      # Root WebMCP endpoint + vendored web/ modules
-├── web/                          # Vendored WebMCP runtime modules (client, dispatch, handshake, ui, url, model-context)
-└── .github/workflows/deploy.yml  # CI test + coverage + Vite build + GitHub Pages deploy
-```
-
-### Key Architectural Boundaries
-- **`@dentalcad-pages/core`** must have **zero React imports** so it can run headless in Node/Vitest, Vue, Svelte, or vanilla Three.js.
-- **Single-source geometry caching**: Raw loaded `BufferGeometry` positions are preserved untouched in `geometry.userData.origEditPos` (Float32Array) before any editing deformation; extracted tooth crowns and mesh adjacency tables are cached per arch/case and invalidated on mesh or texture change.
-- **Deterministic cleanup**: Every dynamically created `THREE.BufferGeometry`, `THREE.Material`, `THREE.Texture`, and object URL (`URL.createObjectURL`) must be explicitly disposed on case switch, clear, or unmount.
+> 本文件定義 **DentalCAD Pages** 的**核心產品訴求、功能需求、臨床領域約束與可驗證之驗收標準**。
+> 本規格刻意**不鎖死特定實作技術、框架版本、內部檔案結構或底層演算法細節**——實作團隊或 AI Agent 可自由選擇最適合的技術方案，只要滿足下列需求與驗收基準。
+>
+> - 產品定位與背景：[`PRODUCT.md`](./PRODUCT.md)
+> - 視覺設計原則參考：[`DESIGN.md`](./DESIGN.md)
+> - AI Agent 實作導引：[`prompt.md`](./prompt.md)
 
 ---
 
-## 2. Coordinate System & Dental Anatomical Conventions
+## 1. Product Boundaries & Fundamental Constraints (基本邊界與核心約束)
 
-All 3D algorithms share a single canonical right-handed millimeter (`mm`) coordinate system matching standard orthodontic occlusion exports:
-
-| Axis / Convention | Positive (`+`) | Negative (`-`) | Notes |
-| :--- | :--- | :--- | :--- |
-| **X (Transverse / Mediolateral)** | Patient Left (Q2 `#21–#27`, Q3 `#31–#37`) | Patient Right (Q1 `#11–#17`, Q4 `#41–#47`) | Midline at `X ≈ 0 mm` |
-| **Y (Anteroposterior / Sagittal)** | Posterior (Molars, `Y ≈ +5 to +11 mm`) | Anterior (Incisors, `Y ≈ -43 to -47 mm`) | TMJ Intercondylar Hinge Axis is posterior at `Y = +42 mm` |
-| **Z (Vertical / Superoinferior)** | Superior (Maxillary base / Palate, `Z > 0`) | Inferior (Mandibular base, `Z < 0`) | Occlusal plane near `Z ≈ 0 mm`; TMJ Hinge Axis at `Z = +28 mm` |
-
-### FDI Tooth Numbering (28 Permanent Teeth, 7 per Quadrant)
-- **Maxillary Right (Q1)**: `#17, #16, #15, #14, #13, #12, #11` (`sParam` from `-0.92` to `-0.065`)
-- **Maxillary Left (Q2)**: `#21, #22, #23, #24, #25, #26, #27` (`sParam` from `+0.065` to `+0.92`)
-- **Mandibular Right (Q4)**: `#47, #46, #45, #44, #43, #42, #41` (`sParam` from `-0.92` to `-0.065`)
-- **Mandibular Left (Q3)**: `#31, #32, #33, #34, #35, #36, #37` (`sParam` from `+0.065` to `+0.92`)
-- **Morphology Classes**: `'central' | 'lateral' | 'canine' | 'premolar' | 'molar1' | 'molar2'`
-- **Theoretical Arch Centerline**:
-  $$x(s) = \text{centerX} + \operatorname{sign}(s)\cdot |s|^{0.78}\cdot \text{halfWidth}, \quad y(s) = \text{minY} + |s|^{1.55}\cdot \text{spanY}$$
-  Calibrated from the coronal occlusal horizon (`bMinZ + 4.5mm` for upper, `bMaxZ - 4.5mm` for lower) so scan skirts and palates do not distort arch bounds.
+1. **100% 純前端靜態運行（Zero Backend）**
+   - 應用程式須能在現代桌面與行動瀏覽器中完全獨立運行，並可作為純靜態網站部署（如 GitHub Pages），不依賴任何後端伺服器處理病患資料。
+2. **零病患隱私外洩（Zero-PHI）**
+   - 程式碼儲存庫與發布產物中**不得包含**任何真實病患的 3D 模型、處方 XML/PDF 或臨床照片。
+   - 使用者匯入的所有臨床檔案必須僅在本地瀏覽器記憶體與本地儲存空間處理，不得發送至遠端伺服器。
+   - 病患姓名、醫師姓名、診所資訊與原始處方中的敏感欄位必須**預設遮罩（匿名化）**，並允許使用者手動切換顯示。
+3. **跨廠牌口掃相容（Vendor-Neutral）**
+   - 支援標準 `.stl`（Binary 與 ASCII）上下顎模型、常見口掃匯出資料夾或 `.zip` 壓縮包（含多組壓縮包同時匯入），能自動識別主流口掃格式（3Shape TRIOS、Medit、Shining 3D、Carestream、通用 STL），並自動配對上顎、下顎、臨床照片與處方資訊。
+4. **核心能力與介面層解耦（Modular Architecture）**
+   - 牙科幾何、運動學、分析、解析與編輯等核心邏輯應與 UI 框架解耦，便於自動化測試與第三方二次開發複用。
 
 ---
 
-## 3. Core Functional Subsystems
+## 2. Clinical Domain Standards (臨床領域標準與約定)
 
-### 3.1 Zero-PHI Browser Ingestion, Multi-Vendor Parser & Persistence
-- **Procedural Startup Sandbox (`DEMO-ARCH-01`)**:
-  - No real patient `.stl`, `.xml`, `.pdf`, or clinical photos are bundled in the repo or `dist/`.
-  - `createProceduralDentalArchGeometry(isUpper)` generates high-density 14-tooth maxillary & mandibular arches with distinct tooth morphology (flat incisors, pointed canines, bicuspids, multi-cusp molars), continuous Hermite CEJ transitions, scalloped interdental papillae, and *juga alveolaria* root prominences (with clamped `sinAngle >= 0` to avoid NaN).
-- **Client-Side File & Archive Ingestion**:
-  - Accepts `.stl` (binary & ASCII), `.xml`, `.jpg/.jpeg/.png/.webp`, `.pdf`, `.html`, and `.zip` via file picker, drag-and-drop onto the 3D canvas, or `?url=` query parameter.
-  - **Browser-Native ZIP Extractor (`zipExtractor.ts`)**: Parses ZIP End of Central Directory (`0x06054b50`) and Central Directory entries (`0x02014b50`) using native Web `DecompressionStream('deflate-raw')` (zero external ZIP library), ignoring `__MACOSX` / `._*` artifacts, and supporting multi-ZIP upload with deduplication into separate cases.
-  - **Multi-Vendor Auto-Detection (`detectScannerVendor`)**: Identifies `3shape`, `medit`, `shining3d`, `carestream`, `scanner_a`, or `generic` from XML schema / file naming conventions, pairing Upper (`_u`, `upper`, `maxilla`) and Lower (`_l`, `lower`, `mandible`) STLs and matching 5-view clinical photos (`front`, `upper`, `lower`, `patientright`/`right`, `patientleft`/`left`).
-- **Persistence (`caseStorage.ts`)**:
-  - Stores uploaded binary `Blob`s and metadata in local browser `IndexedDB` (`DentalCAD_CaseDB`, version `1`, store `cases`), remembering `dentalcad_last_active_case_id` in `localStorage`.
-  - Supports deleting individual stored cases or clearing all stored archives cleanly.
-- **Privacy Anonymizer (`anonymize.ts`)**:
-  - Enabled by default (`privacyMode = true`). Masks Patient Name, Practitioner Name, Clinic Name/Address, and sensitive XML PHI tags (`<Patient>`, `<Doctor>`, `<PracticeShipToAddress>`, `<UniquePatientIdentifier>`, etc.) while preserving non-PHI diagnostic fields. Toggleable in the Header.
+實作方案需嚴格遵守牙科臨床慣例：
 
-### 3.2 3D Clinical Viewport & Rendering Pipeline
-- **Shading Modes (`ShadingMode`)**: `texture`, `enamel` (subsurface pearlescent `MeshPhysicalMaterial` with clearcoat & IOR 1.54), `plaster` (diagnostic matte bone), `normal`, `wireframe`, `translucent`.
-- **Camera Presets (`CameraPreset`)**: `front` (Frontal Occlusion), `upper` (Maxillary Occlusal), `lower` (Mandibular Occlusal), `right` (Right Buccal), `left` (Left Buccal), `isometric` (3D Isometric).
-- **Arch & Inspection Controls**:
-  - Independent Upper (`U`) and Lower (`L`) visibility toggles.
-  - Arch distinction tint toggle (subtle warm maxilla `#fed7aa` vs cool mandible `#93c5fd`).
-  - Wireframe overlay toggle, lighting intensity slider, auto-rotate toggle.
-  - Multi-axis cross-section clipping plane (`x | y | z` + offset slider) applied consistently to arches, native tooth objects, placed library teeth, and diff overlays.
-  - Real-time HUD telemetry: upper/lower triangle counts, bounding dimensions (`mm`), and FPS.
-
-### 3.3 5-View Clinical Photo 3D Orthographic Texture Projection
-- **Silhouette Cropping (`computeImageContentInfo`)**: Scans each uploaded 5-view photo on an offscreen `480px`-wide canvas to detect the normalized WebGL UV bounding box `[uMin, uMax, vMin, vMax]` of non-white dental pixels (`a > 20 && (r < 245 || g < 245 || b < 245)`), capturing both the crop rect and raw `Uint8ClampedArray` pixel buffer for CPU texture sampling.
-- **Multi-View Normal-Weighted Blending (`pentaTextureShader.ts`)**:
-  - Projects Front (`-Y`), Right Buccal (`-X`), Left Buccal (`+X`), Upper Occlusal (`-Z` on maxilla), and Lower Occlusal (`+Z` on mandible) views onto 3D vertices/fragments weighted strictly by surface normal alignment—**without** `archZMask` crown cutoffs that would black out anterior/buccal tooth crowns.
-  - Supports concurrent rendering with the **Occlusogram heatmap** (blending occlusal clearance colors on top of the photorealistic projected texture).
-  - Exposes CPU-side `samplePentaTextureColor()` using the identical projection math so tooth segmentation and crown extraction can read optical enamel vs gingival mucosa color at any 3D triangle.
-
-### 3.4 6-DOF Virtual Articulator & Compound Stroke Mixer
-- **Articulation Modes (`ArticulationMode`)**:
-  1. `hinge` — Physiological TMJ hinge opening + condylar anterior-inferior translation
-  2. `protrusion` — Sagittal anterior protrusion along condylar & incisal guidance
-  3. `lateral_left` — Left working / right balancing excursion with Bennett angle
-  4. `lateral_right` — Right working / left balancing excursion with Bennett angle
-  5. `chewing` — Cyclic functional masticatory tear-drop envelope
-  6. `parallel` — Pure vertical arch separation (exploded occlusion view)
-  7. `compound` — Free simultaneous combination of independent strokes (`hinge [0..1]`, `protrusion [0..1]`, `lateral [-1..+1]`, `parallel [0..1]`) via `CompoundStrokeMixer`
-- **Biomechanical Parameters & Bezier Curve Editor**:
-  - `maxOpeningAngleDeg` (`5°–32°`, default `22°`), `condylarGuidanceAngleDeg` (`10°–60°`, default `33°`), `incisalGuidanceAngleDeg` (`10°–65°`, default `40°`), `bennettAngleDeg` (`0°–35°`, default `15°`), `hingeAxisY` (`42 mm`), `hingeAxisZ` (`28 mm`).
-  - 4 Curve Presets (`posselt`, `pure_hinge`, `early_translation`, `steep_guidance`) + interactive `custom` cubic Bezier `(p1x, p1y, p2x, p2y)` editor governing rotation-to-translation coupling.
-- **Viewport Direct Controls**:
-  - Left-side vertical **Articulation Seekbar** (`0% CO` to `100%`) with Play/Pause (`0.5x–2.0x`).
-  - Spring-back 2D **6-DOF Mandibular Joystick** (`manualExcursion: { x, y }`) for direct lateral/protrusive/opening exploration.
-  - Toggleable 3D **Trajectory Gizmo** (condylar hinge axis bar + incisal Posselt envelope curve).
-- **Kinematic Alignment Guarantee**: Whenever the mandible moves under any articulation state, both the lower gingiva mesh AND all lower discrete native/placed tooth objects inherit the exact same mandibular transform group so picking and visualization remain 100% aligned when the mouth is opened.
-
-### 3.5 Real-Time Occlusogram (Bite Contact Heatmap)
-- **Elevation Maps (`buildOcclusalElevationMap`)**: Rasterizes upper (minimum `Z` per cell, occlusal-facing normal `nz <= 0.25`) and lower (maximum `Z` per cell, `nz >= -0.25`) arches into `96 × 96` `Float32Array` grids over `[-36, 36] × [-50, 14] mm`.
-- **Dynamic Clearance & Color Scale (`clearanceToOcclusogramRGB`)**:
-  - Evaluates inter-arch clearance in `mm` dynamically as the lower arch transforms under the active 6-DOF kinematics.
-  - Clinical stops (default `maxRangeMm = 1.6 mm`):
-    - `<= 0.00 mm`: Red `#ef2e38` (Heavy collision / penetration)
-    - `0.25 mm`: Orange (Tight contact)
-    - `0.55 mm`: Yellow (Moderate contact)
-    - `0.95 mm`: Green (Functional contact)
-    - `1.60 mm`: Cyan-Blue (Light clearance); `> maxRangeMm`: transparent / underlying tooth shader
-- **Live Telemetry (`OcclusogramStats`)**: `minClearanceMm`, `meanContactClearanceMm`, `contactAreaMm2`, `heavyCollisionAreaMm2`, `leftContactPercent` / `rightContactPercent`, `anteriorContactPercent` / `posteriorContactPercent`, `totalContactPoints`.
-
-### 3.6 Automated Orthodontic Arch Biometrics & 3D Digital Caliper
-- **Automated Arch Metrics (`computeOrthoArchMetrics`)**:
-  - Computes `upperIntercanineWidthMm` (`U3–U3`), `lowerIntercanineWidthMm` (`L3–L3`), `upperIntermolarWidthMm` (`U6–U6`), `lowerIntermolarWidthMm` (`L6–L6`), `upperArchDepthMm`, `lowerArchDepthMm`, `overjetMm`, `overbiteMm`, `midlineDeviationMm`, and `archFormRatio`.
-- **3D Digital Caliper**:
-  - Toggleable click-to-place 2-point 3D raycast measurement on either arch (`createCaliperMeasurement`), showing Euclidean distance (`mm`) and component deltas (`ΔX, ΔY, ΔZ`), live badge in viewport, visibility toggle (`showMeasurements`), and direct clear buttons.
-
-### 3.7 3D Model Diff Comparison
-- **Comparison Targets**:
-  - Any other case saved in IndexedDB / registry
-  - 3 built-in clinical simulation presets (`simulated:ortho_alignment`, `simulated:arch_expansion`, `simulated:occlusal_wear`)
-  - Ad-hoc uploaded comparison Upper/Lower STLs (`custom_stl`)
-- **Display Modes**: `'heatmap' | 'overlay' | 'both'` with configurable `overlayOpacity` (`0.15–0.85`), `overlayWireframe`, `maxRangeMm` (`0.5–3.0 mm`), and `toleranceMm` (`0.05–0.50 mm`).
-- **Registration**: Automatic centroid alignment (`autoAlignCentroids`) plus manual fine translation offset `offsetMm: { x, y, z }`.
-- **Signed Deviation Color Map (`deviationToDiffRGB`)**:
-  - `|d| <= toleranceMm`: Clinical Green (`#22c55e`)
-  - `d > +toleranceMm`: Green → Yellow → Orange → Red (outward / expansion / buccal movement)
-  - `d < -toleranceMm`: Green → Cyan → Cobalt → Deep Blue (inward / wear / retraction)
-- **Telemetry (`ModelDiffStats`)**: `rmsdMm`, `meanAbsDiffMm`, `signedMeanDiffMm`, `maxPositiveMm`, `maxNegativeMm`, `inTolerancePercent`, `positivePercent`, `negativePercent`, `upperRmsdMm`, `lowerRmsdMm`, `comparedVertexCount`.
-
-### 3.8 3D Tooth & Model Editor (Discrete Native Teeth + Gingiva Base)
-Designed around true **Discrete Tooth Object + Gingiva Base** separation so editing never tears or distorts adjacent teeth:
-
-1. **28-FDI Segmentation with Spatial Peak Exclusion (`segmentArchGeometryTeeth`)**:
-   - Samples coronal occlusal vertices within `4.5 mm` of the arch occlusal extremum.
-   - Iterates FDI seeds in arch order, maintaining an `assignedTeeth` list and excluding coronal vertices within **`4.8 mm`** of already claimed neighboring tooth summits (**Spatial Peak Exclusion / Non-Maximum Suppression**) so two adjacent FDI labels never grab the same physical cusp.
-   - Verifies summit elevation (within `4.0 mm` of arch coronal extremum) and optical enamel probability (`computeEnamelProbability`, `maxEnamel >= 0.20` when penta textures are loaded). Sites lacking a distinct enamel crown peak are marked `presentInBaseline = false` (edentulous / extracted space) and displayed dashed in the odontogram.
-2. **Surface Manifold Region Growing Crown Extraction (`extractToothCrownGeometry`)**:
-   - For edentulous sites (`!tooth.presentInBaseline`), returns an empty `BufferGeometry` (never generates a broken half-tooth).
-   - For dense scanned arches (`origPos.length >= 9000` non-indexed), builds/caches a triangle edge adjacency graph (`getOrBuildMeshAdjacency`), locates the seed triangle nearest the tooth coronal summit, and performs **connected manifold BFS/DFS region growing**:
-     - Generous anatomical XY radius (`molar >= 8.2 mm`, `premolar >= 6.8 mm`, anterior `>= 6.2 mm` or `1.35 * max(rx, ry)`) and Z depth (`max(clinicalCrownH + 1.2, 7.5) mm`).
-     - **Optical Scalloped CEJ Stopping Rule**: For `depthZ > 0.45 * clinicalCrownH`, samples vertex color or 5-view projected texture color using the triangle's true surface normal and stops growing when pink gingival mucosa is detected (`pEnamel < 0.22 && (r - (g + b) * 0.5) > 0.12`).
-     - **No Artificial Floor Cap**: Emits only the true anatomical crown shell—never appends flat horizontal triangular fan floor caps.
-   - Renders selected discrete crowns with violet emissive highlight (`0x8b5cf6`, intensity `0.35`), `polygonOffset: true`, `polygonOffsetFactor: -2`, `polygonOffsetUnits: -4`, and `renderOrder: 2` to prevent Z-fighting against the gingiva base.
-3. **Anatomical Gingiva Base & Healed Alveolar Saddle (`createGingivaBaseGeometry`)**:
-   - Leaves intact teeth untouched and protects vertices inside intact neighboring teeth (`u² + v² <= 0.98`).
-   - For deleted or significantly moved teeth (`offset > 0.35 mm`, `rot > 0.5°`, `|scale - 1| > 0.05`) not occupied by a placed tooth, smoothly recesses the site into a convex/continuous **healed mucosal alveolar ridge saddle** tinted with healthy coral-rose gingiva—avoiding sunken craters, sharp cliffs, or bone hollows.
-4. **Interactive Editing Operations & Shortcuts**:
-   - **Tools**: `select` (3D raycast picking + 28-FDI odontogram click) and `drag` (rigid 3D translation gizmo + fine `X/Y/Z` offset, Z-rotation, and uniform scale sliders).
-   - **Delete / Restore**: `Delete` / `Backspace` key or UI button deletes a native tooth (or removes a placed tooth); native teeth can be restored individually or via Reset All.
-   - **Copy / Paste**: `Ctrl/Cmd+C` copies selected native or placed tooth morphology/orientation/emergence settings to clipboard; `Ctrl/Cmd+V` pastes as a new placed tooth.
-   - **Undo / Redo**: Full immutable snapshot stack (`history: { past, future }`) bound to `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` / `Ctrl+Y`.
-   - **3D Tooth Library & Clinical Emergence Profiles**: Auto-match placement at selected FDI site (especially edentulous gaps) or manual selection of 6 tooth morphologies with 3 emergence profiles (`anatomical`, `ovate`, `implant`), `subgingivalDepthMm`, and `gingivalAdaptation` (`0–1`) soft-tissue cuff blending.
-   - **STL Export**: Exports edited Upper or Lower arch (merged gingiva base + visible transformed native teeth + placed library teeth) as standard binary `.stl` downloads.
-
-### 3.9 URL State Synchronization, Feature Showcase & Responsive UX
-- **URL Query Parameters (`urlState.ts`)**:
-  - `case` (case ID), `url` (remote HTTP(S) `.zip`/`.stl` or local file guidance prompt), `view` (`CameraPreset`), `cam` (`px,py,pz,tx,ty,tz`), `shading` (`ShadingMode`), `tex` (`1|0`), `upper` (`1|0`), `lower` (`1|0`), `sep` (mm), `occ` (`1|0`), `diff` (`1|0`), `diffMode` (`heatmap|overlay|both`), `diffTarget`, `tab` (`dossier|articulator|diff|editor|gallery|tools|xml`), `edit` (`1|0`), `theme` (`dark|light`), `lang` (`en|zh-TW`), `mode` (`ArticulationMode`), `strokes` (`h0.3,p0.5,l-0.2,s0.1`), `showcase` (`1`).
-  - Bi-directional sync with `history.replaceState` and `localStorage` (`dentalcad_viewer_url_state`) fallback when URL has no search params.
-- **Feature Showcase (`FeatureShowcaseModal` & `public/features.html`)**:
-  - Interactive modal (`?showcase=1`) + standalone static page featuring 10 one-click live scenarios (`editor`, `articulator`, `occlusogram`, `diff_both`, `diff_heatmap`, `diff_overlay`, `texture`, `caliper`, `clipping`, `ask_ai`) resolved purely by `resolveShowcaseScenarioState()`.
-- **Workstation Layout & Localization**:
-  - Desktop: Resizable dual-pane split (3D viewport left, 7-tab inspector drawer right, width `320–880 px` persisted in `localStorage`, collapsible).
-  - Mobile: Switchable `split | 3d | panel` modes + mobile upload actions.
-  - Bilingual (`en` / `zh-TW`) via `tr(locale, zh, en)` with browser locale auto-detection (default `en` for non-Chinese locales).
-  - Clinical Dark (`#090d16` ground) and Light themes following [`DESIGN.md`](./DESIGN.md).
-
-### 3.10 WebMCP (`mcp.html`), `ai-proxy` Ask AI & CI/CD
-- **WebMCP Endpoint (`mcp.html` + `web/*.mjs`)**:
-  - Compliant with `ai-proxy` static MCP Pages specification (`npx ai-proxy doctor --dir .`).
-  - Exposes 5 WebMCP tools:
-    1. `dentalcad_site_info` (capabilities & endpoint summary)
-    2. `dentalcad_list_cases` (reads `DentalCAD_CaseDB` IndexedDB + built-in sandbox)
-    3. `dentalcad_compute_articulation` (6-DOF mandibular kinematics solver)
-    4. `dentalcad_analyze_arch_metrics` (arch form classification, transverse diff, overjet/overbite clinical assessment)
-    5. `dentalcad_control_viewer` (live cross-tab control via `BroadcastChannel('dentalcad_mcp_channel')` + `localStorage` fallback)
-- **In-App Ask AI Drawer (`AskAiDrawer.tsx`)**: Connects to local `ai-proxy` relay (`127.0.0.1:8788`), displays clinical context, and applies viewer control payloads live.
-- **CI/CD (`.github/workflows/deploy.yml`)**: On push to `main`, runs Node 22 `npm ci`, `npm run test:coverage` (copying `coverage/lcov.info` to `public/covpages/lcov.info`), `npm run build` (`tsc && vite build`), and deploys `./dist` to GitHub Pages.
+- **實體尺寸單位**：所有空間座標、距離、偏差與間隙均以**毫米（`mm`）**為單位；面積以 **`mm²`**；角度以**度（`°`）**表示。
+- **雙顎咬合關係**：載入同案件之上下顎模型時，須忠實保留口掃機匯出的原始咬合相對座標，不得任意位移破壞原生咬合關係（除非使用者主動進行對位偏移或咬合運動模擬）。
+- **標準解剖方位與牙位編號**：
+  - 須正確區分患者左側（Left）與右側（Right）、前牙（Anterior）與後牙（Posterior）、上顎（Maxilla）與下顎（Mandible）。
+  - 採國際通用 **FDI 雙位數牙位編號**涵蓋 28 顆恆牙：
+    - 上顎右側 Q1：`#17 – #11`；上顎左側 Q2：`#21 – #27`
+    - 下顎右側 Q4：`#47 – #41`；下顎左側 Q3：`#31 – #37`
+  - 需辨識基本牙齒型態分類：正中門齒、側門齒、犬齒、小臼齒、第一大臼齒、第二大臼齒。
 
 ---
 
-## 4. Non-Functional Requirements & Verification Bar
+## 3. Core Functional Requirements (核心功能需求)
 
-| Category | Requirement | Verification Method |
+### 3.1 示範沙盒、檔案匯入與本地保存
+- **初次啟動體驗**：無須使用者先上傳檔案，啟動後立即呈現一組結構合理的雙顎全牙列合成示範模型（具清楚牙冠型態與自然牙齦輪廓），可供立即操作所有核心功能。
+- **多元匯入方式**：
+  - 支援點擊選取多檔、直接拖曳至 3D 檢視區、單一或多個 `.zip` 壓縮包自動解壓與去重分案。
+  - 支援透過網址參數指定外部資料來源或引導使用者快速載入本地檔案。
+- **本地案例管理**：
+  - 匯入之案例可保存於瀏覽器本地持久化儲存，重新整理頁面後仍可保留並記住最後開啟之案例。
+  - 提供案例切換、單筆刪除與一鍵清除本地存檔功能。
+- **處方與中繼資料檢視**：
+  - 可檢視案件摘要（案件編號、口掃廠牌、掃描日期、療程項目、牙位範圍等）與原始 XML 檢視器；在隱私模式開啟時，摘要與原始 XML 皆須同步遮罩 PHI。
+
+### 3.2 3D 臨床雙顎檢視與操控
+- **流暢 3D 互動**：支援旋轉（Orbit）、平移（Pan）、縮放（Zoom），面對高面數真實口掃模型（如 15 MB 以上）仍須維持流暢不卡頓。
+- **標準矯正視角一鍵切換**：正視咬合（Front）、上顎咬合面（Upper Occlusal）、下顎咬合面（Lower Occlusal）、右側頰面（Right Buccal）、左側頰面（Left Buccal）、立體等角（Isometric）。
+- **視覺表現與診斷模式**：
+  - 提供多種臨床著色模式（如擬真貼圖、牙釉質光澤、診斷石膏、法線檢視、線框拓樸、半透明疊合）。
+  - 支援獨立開關上顎與下顎顯示、上下顎色調區分、線框疊加、燈光亮度調整與自動旋轉。
+- **多軸剖面裁切（Cross-Section Clipping）**：支援沿三個主要正交軸向拖曳剖面位置，即時切開觀察牙齒咬合剖面與接觸間隙，且裁切效果須一致套用於所有編輯中的牙齒物件與比對疊層。
+- **即時診斷資訊**：於視窗角落提供精簡的上下顎面數、模型尺寸與畫面幀率資訊。
+
+### 3.3 五方位臨床照片檢視與 3D 貼圖投影
+- **五方位臨床相簿**：提供正面、上顎面、下顎面、右側、左側臨床照片檢視、放大燈箱，並可點擊照片聯動切換對應的 3D 攝影機視角。
+- **3D 照片貼圖投影**：
+  - 支援將五方位臨床照片自動去除純白/中性背景邊界後，依表面朝向自然投影並融合至 3D 雙顎模型表面。
+  - **關鍵要求**：前牙、犬齒、頰側與咬合面之牙冠皆須完整呈現真實色彩，不得因錯誤深度遮罩造成牙冠發黑、缺塊或明顯接縫。
+  - 可與「咬合接觸熱力圖」同時啟用疊加顯示。
+
+### 3.4 6-DOF 虛擬咬合器與咬合運動模擬
+- **多模式生理下顎運動**：
+  - 支援：樞軸開合（Hinge）、前突（Protrusion）、左側方（Lateral Left）、右側方（Lateral Right）、功能性咀嚼循環（Chewing）、純垂直平行分離（Parallel）、以及多軸自由混用之**複合行程模式（Compound）**。
+  - 樞軸開合須符合真實顳顎關節（TMJ）生物力學：下顎繞位於後上方的髁頭軸旋轉並結合前下滑動，而非以牙弓中心原地旋轉。
+- **可調生物力學參數與曲線**：
+  - 提供最大張口角、矢狀髁導角、前牙切導角、側方 Bennett 角等參數調整。
+  - 提供多種典型生理運動曲線預設（如 Posselt 雙相曲線、純樞軸、早期滑動、深咬陡峭切導）與自訂控制曲線編輯。
+- **直覺操控體驗**：
+  - 支援動態播放/暫停與倍速控制。
+  - 視窗側邊提供垂直開合拉桿（方便迅速稍微張口拉開檢視上下顎細節）與可回彈之 2D 方向搖桿，供即時探索側方與前突咬合。
+  - 支援選擇性顯示 3D 運動軌跡與髁頭軸視覺輔助線。
+
+### 3.5 即時咬合接觸熱力圖（Occlusogram）
+- **動態間隙著色**：在閉口（CO）與任何動態咬合運動過程中，即時計算上下顎咬合面之間的距離並著色於牙面。
+- **臨床判讀色階**：清楚區分過重碰撞/穿刺（紅）、緊密接觸（橙）、中度接觸（黃）、功能性接近（綠）與輕微間隙（青藍），超過設定範圍則不著色；使用者可調整有效量測範圍上限。
+- **量化咬合統計**：即時顯示最小間隙、平均接觸間隙、總接觸面積、重咬面積，以及左右側與前後牙接觸分布比例。
+
+### 3.6 矯正牙弓量測與 3D 數位游標尺
+- **自動化牙弓指標**：載入雙顎後自動估測並呈現上下顎犬齒間寬（U3–U3 / L3–L3）、大臼齒間寬（U6–U6 / L6–L6）、牙弓深度、水平覆蓋（Overjet）、垂直覆咬（Overbite）、中線偏移量與牙弓形態比例。
+- **3D 數位游標尺**：使用者可於 3D 模型表面任選兩點建立多組量測線段，即時顯示歐氏直線距離（`mm`）及三軸分量差（`ΔX, ΔY, ΔZ`），並支援快速顯示/隱藏與清除量測。
+
+### 3.7 3D 模型差異比對（Model Diff）
+- **比對來源**：支援與瀏覽器內其他已儲存案例比對、與臨時上傳之比較 STL 比對，或使用內建治療模擬情境（如矯正排齊、擴弓、咬合磨耗）快速體驗。
+- **呈現模式**：支援偏差熱力圖（Heatmap）、半透明/線框幽靈疊合（Ghost Overlay）及兩者同時顯示（Both），可調整疊合透明度、偏差量尺上限與容許誤差範圍（Tolerance）。
+- **對位校正**：提供自動重心對齊（Auto-Align）與手動三軸微調偏移（`ΔX, ΔY, ΔZ`）。
+- **有號偏差判讀與統計**：容許誤差內呈臨床綠，正偏差（外擴/新增）呈暖色系，負偏差（內縮/磨耗）呈冷色系；即時輸出 RMSD、平均絕對偏差、平均有號偏差、最大正負偏差與容差內比例。
+
+### 3.8 互動式 3D 齒列與牙齒編輯器（核心高難度需求）
+本模組須支援將口掃單一連續網格視為「**獨立牙齒物件 + 牙齦基底**」進行互動編輯，並滿足以下嚴格臨床品質要求：
+
+1. **精準牙位辨識與缺牙判別**
+   - 能自動對應上下顎共 28 顆 FDI 牙位，並可透過點擊 3D 模型或點選 28 顆牙位圖譜選取目標牙齒。
+   - **禁止鄰牙搶奪與縱切**：若真實病患口掃存在缺牙/拔牙空隙，鄰近的兩個 FDI 牙位絕不可吸附到同一顆實體牙齒上而將牙齒切成兩半；缺牙位置應被準確識別為「缺失/缺牙區」並以區別樣式標示於牙位圖譜。
+   - 支援在張口（咬合器拉開）狀態下仍能準確點選上下顎各顆牙齒，互動拾取位置與畫面顯示必須完全同步。
+2. **完整解剖牙冠選取**
+   - 選取任一顆實體牙齒時，必須完整包覆整顆解剖牙冠（涵蓋切端/咬合面、唇頰面、舌顎面與近遠心鄰接面），邊界自然順著真實的牙齦頸緣弧度（Scalloped CEJ）止停，不得出現生硬的水平截斷底蓋、圓柱硬切缺角、浮空碎片或與基底交錯閃爍（Z-fighting）。
+   - 當有臨床貼圖可用時，鼓勵善用牙釉質與粉紅牙齦的色彩特徵搭配 3D 幾何形狀，提升牙冠邊界與缺牙判斷的準確度。
+3. **非破壞性編修與自然牙齦癒合**
+   - 支援對原生牙齒執行剛體平移（3D 拖曳或數值微調）、旋轉、縮放、刪除（模擬拔牙）與還原。
+   - 刪除或明顯移位原生牙齒時，原牙位須自然過渡為平滑連續的**癒合牙齦齒槽脊**，不可產生凹陷黑洞、撕裂破圖或破壞相鄰健康牙齒的完整形態。
+4. **複製貼上、復原重做與齒庫排牙**
+   - 支援常用鍵盤快捷鍵：刪除（`Delete`/`Backspace`）、複製（`Ctrl/Cmd+C`）、貼上（`Ctrl/Cmd+V`）、復原（`Ctrl/Cmd+Z`）與重做（`Ctrl/Cmd+Shift+Z`）。
+   - 內建 3D 標準齒庫（6 種牙齒型態），可自動對齊所選牙位（特別是缺牙區）新增假牙，並提供多種穿齦輪廓模式（如自然解剖型、卵圓橋體型、植體型）、齦下深度與牙齦貼合度調整。
+5. **模型匯出**
+   - 支援將編修後的上顎或下顎模型（包含癒合後牙齦、移位後原生牙齒與新增齒庫假牙）匯出為標準 `.stl` 檔案下載。
+
+### 3.9 狀態分享、導覽、雙語與工作站介面
+- **網址狀態同步**：支援透過查詢參數保存與分享目前檢視條件（視角、著色、貼圖、咬合模式與行程、熱力圖、差異比對、編輯模式、分頁、主題、語系），並於無參數開啟時恢復上次狀態。
+- **互動功能展示**：提供頁內功能導覽彈窗與獨立靜態介紹頁，讓初次使用者一鍵跳轉體驗各項核心臨床情境。
+- **自適應工作站版面**：
+  - 桌機採可拖曳調整寬度且可收折之雙欄工作站（主視覺為 3D 視窗，側欄為診斷與編輯面板）。
+  - 行動裝置提供合適的分割/全螢幕 3D/面板切換操作體驗。
+- **雙語與臨床主題**：支援英文（預設）與繁體中文即時切換，以及暗色/亮色醫療工作站主題，遵循 [`DESIGN.md`](./DESIGN.md) 之克制、高對比、等寬數值呈現準則。
+
+### 3.10 AI 助理與瀏覽器工具協定整合
+- 提供符合靜態網頁 MCP（WebMCP / `ai-proxy`）規範之工具端點頁面，讓外部 AI Agent 可查詢案例清單、計算 6-DOF 咬合位移、分析牙弓矯正指標，並透過瀏覽器跨分頁通訊即時控制開啟中的 3D 檢視器。
+- 提供頁內 `Ask AI` 對話抽屜，讓臨床使用者在連接本地 AI 中繼服務時可自然語言互動並聯動畫面。
+
+---
+
+## 4. Non-Functional Requirements & Acceptance Criteria (非功能需求與驗收基準)
+
+| 面向 | 要求說明 | 驗收基準（可觀察結果） |
 | :--- | :--- | :--- |
-| **Type Safety** | Zero TypeScript errors across app & workspace packages | `npm run build` (`tsc && vite build`) |
-| **Automated Tests** | Unit tests for kinematics, occlusogram, arch metrics, model diff, model editor, texture shader, URL state, anonymizer + React integration tests | `npm test` (`vitest run`) & `npm run test:coverage` |
-| **Real-Scan Tooth Accuracy** | Complete anatomical crown selection (no horizontal cutoffs, no neighbor peak collisions, edentulous site detection) verified on real patient STL+photo scans in open-bite multi-angle views | `orthocadCase297077963.test.ts` + headless Chrome WebGL open-bite multi-angle snapshots |
-| **Zero-PHI Guarantee** | `dist/` contains zero real patient STL/XML/JPG/PDF files; privacy mask enabled by default | Static bundle inspection + integration test |
-| **Performance** | Smooth 60fps orbit/articulation; handles 15 MB+ (~300k–900k vertex) STLs without UI freeze via adjacency/crown caching and strided sampling | Performance profiling & cached geometry verification |
-| **WebMCP Compliance** | `mcp.html` & `public/mcp.html` pass static validation | `npx ai-proxy doctor --dir .` |
+| **隱私與安全** | 零病患資料打包、零外部上傳、預設遮罩 | 建置產物不含真實病患 STL/XML/PDF；網路監測無任何病患檔案上傳請求；初始畫面不外露真實姓名與診所 |
+| **臨床幾何準確度** | 真實口掃上牙齒選取完整、缺牙不誤切、張口不偏移 | 使用真實臨床口掃案例，在張口狀態下從正面、頰側、咬合面、等角多視角檢驗前牙、犬齒、小臼齒、大臼齒與缺牙區，皆呈現完整牙冠與正確缺牙辨識 |
+| **視覺與貼圖品質** | 五方照片投影清晰連續、無大面積黑塊或拉扯 | 開啟 3D 貼圖投影後，全齒列唇頰面與咬合面色彩自然對齊；同時開啟 Occlusogram 時可清晰疊加判讀 |
+| **互動流暢度** | 高面數模型與動態模擬流暢、無記憶體洩漏 | 載入 15 MB 以上雙顎 STL 後操作旋轉、咬合播放、切換案例與重複編輯無明顯凍結或 GPU 資源累積洩漏 |
+| **自動化驗證** | 核心運算與主要操作流程具備自動化測試保護 | 單元測試（運動學、熱力圖、量測、比對、編輯、匿名化、狀態同步）、整合測試與正式環境靜態建置皆全數通過 |
+| **靜態部署與 AI 互通** | 可直接部署至靜態託管並支援 WebMCP | 建置產物可離線/靜態託管直接運作；WebMCP 靜態規範檢查通過 |

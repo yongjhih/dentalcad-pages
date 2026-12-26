@@ -2,58 +2,56 @@
 
 <!-- impeccable:product-schema 1 -->
 
-## 1. Platform & Deployment
+## 1. Product Vision (產品願景)
 
-- **Platform**: Web (100% client-side SPA, zero backend, static deployment on GitHub Pages)
-- **Live URL**: `https://yongjhih.github.io/dentalcad-pages/`
-- **Stack**: React 18 + TypeScript 5 + Vite 5 + Tailwind CSS + Lucide Icons + Three.js (`STLLoader`, `OrbitControls`, custom GLSL shaders) + Vitest / Testing Library
-- **Monorepo Workspaces**:
-  - `@dentalcad-pages/core`: Framework-agnostic 3D dental CAD engine, biomechanics, shaders, parsers, and IndexedDB storage
-  - `@dentalcad-pages/viewer`: Reusable React 3D viewport and clinical workstation UI panels
+**DentalCAD Pages** 是一個**跨品牌口掃機通用、純瀏覽器執行、零病患隱私外洩（Zero-PHI）的臨床級 3D 牙科 CAD、虛擬咬合器與齒列互動工作站**。
 
-## 2. Target Users
+任何使用者只要打開瀏覽器，無需安裝封閉桌面軟體、無需將病患資料上傳至任何伺服器，即可載入主流口掃機匯出的牙弓模型與臨床資料，進行 3D 檢視、動態咬合模擬、接觸熱力圖分析、量測、跨階段模型比對與互動式齒列編修。
 
-- **Orthodontists & General Dentists**: Reviewing intraoral scans, evaluating dynamic bite contacts (Occlusogram), simulating mandibular excursion (6-DOF virtual articulator), comparing treatment stages (3D Model Diff), and planning extractions or restorative tooth placements.
-- **Dental Lab Technicians & CAD/CAM Specialists**: Inspecting dual-arch STL occlusion transforms, cross-sectional clearances, emergence profiles, and exporting modified arch STLs.
-- **Clinical Consultants & Patients**: Visual chairside communication using realistic 5-view clinical photo texture projection, interactive open-bite inspection, and shareable URL states—without exposing PHI.
-- **Dental Software Engineers & AI Agents**: Consuming modular headless dental CAD packages (`@dentalcad-pages/core`) or invoking clinical tools via WebMCP (`mcp.html` + `ai-proxy`).
+## 2. Target Users (目標使用者)
 
-## 3. Product Purpose & Value Proposition (產品訴求)
+- **矯正專科與一般牙醫師**：檢視口掃 3D 模型、分析動態咬合接觸、模擬下顎生理運動、比對治療前後差異，並進行拔牙、移位或假牙排牙之椅旁溝通與規劃。
+- **牙體技術師與數位 CAD/CAM 人員**：檢查雙顎咬合座標、咬合間隙、剖面結構、穿齦輪廓（Emergence Profile）與匯出編修後的 3D 牙弓模型。
+- **病患與臨床諮詢團隊**：在保護隱私的前提下，以貼近真實口內色彩的 3D 畫面、張口多視角檢視與可分享連結，直覺理解治療計畫。
+- **牙科軟體開發者與 AI Agent**：以模組化方式複用核心牙科運算能力，或透過標準化工具介面（如 WebMCP）進行自動化分析與檢視操作。
 
-**DentalCAD Pages** 是一個**跨品牌口掃機通用、純瀏覽器端執行、零病患隱私外洩（Zero-PHI）的臨床級 3D 牙科 CAD、虛擬咬合器與齒列編輯工作站**。
+## 3. Core Pain Points & Value Proposition (核心訴求)
 
-### 核心解決的痛點
-1. **擺脫封閉桌面軟體與廠牌綁定**：傳統牙科 CAD（如 OrthoCAD、3Shape Dental System、Medit Link）需要安裝龐大桌面軟體且綁定單一硬體廠牌。DentalCAD Pages 直接在瀏覽器開啟即可解析 **3Shape TRIOS、Medit、Shining 3D、Carestream** 與標準 `.stl`/`.zip` 檔案包。
-2. **零伺服器上傳與預設去識別化（HIPAA-Ready Zero-PHI）**：病患口掃與處方資料絕不離開本地瀏覽器，透過 `IndexedDB` 離線保存，且預設啟用病患姓名、醫師、診所與 XML 隱私遮罩。
-3. **從靜態檢視升級為動態生物力學與互動編修**：不只「看 STL」，更整合 6-DOF 生理咬合運動、即時 Occlusogram 接觸熱力圖、五方口內照片 3D 正交投影貼圖、3D 數位游標尺測距、跨階段 3D 模型差異比對，以及可獨立選取、搬移、拔除、癒合齒槽脊與排牙匯出的 3D 齒列編輯器。
-4. **AI-Native 與可二次開發架構**：提供無 UI 依賴的 `@dentalcad-pages/core` SDK，並內建靜態 WebMCP 端點（`mcp.html`）與 `Ask AI` 側欄，讓本地 AI Agent 可直接計算咬合參數、分析牙弓指標並即時控制 3D 檢視視角。
+1. **打破硬體與桌面軟體鎖定（Vendor-Neutral & Zero-Install）**
+   - 傳統牙科 CAD 高度綁定特定口掃品牌與作業系統。本產品須在現代瀏覽器中直接運作，能靜態部署（如 GitHub Pages），並相容 3Shape TRIOS、Medit、Shining 3D、Carestream 等常見廠牌與通用 `.stl` / `.zip` 檔案包。
+2. **預設零隱私外洩（Zero-PHI by Construction）**
+   - 不得將任何真實病患資料打包進程式碼或靜態發布產物中；所有檔案解析、渲染、編修與本地保存皆於使用者瀏覽器端完成，絕不上傳外部伺服器，並預設開啟個人識別資訊（PHI）去識別化遮罩。
+3. **從「靜態看圖」升級為「動態生物力學與可編修工作站」**
+   - 結合 6-DOF 下顎生理運動模擬、即時咬合接觸熱力圖、多角度臨床照片 3D 貼圖投影、數位游標尺與牙弓指標量測、跨階段 3D 模型差異比對，以及可獨立選取完整牙冠並自然癒合牙齦的互動式齒列編輯。
+4. **開放、可擴充且對 AI 友善**
+   - 將核心牙科運算與介面層解耦以利二次開發，並提供瀏覽器端 AI 工具整合能力，使外部 AI 助理可協助臨床分析與即時檢視輔助。
 
-## 4. Competitive Positioning
+## 4. Competitive Positioning (產品定位)
 
-| Dimension | Generic 3D STL Viewers | Proprietary Desktop Dental CAD | DentalCAD Pages |
+| 面向 | 通用 3D STL 檢視器 | 封閉式桌面牙科 CAD | DentalCAD Pages |
 | :--- | :--- | :--- | :--- |
-| Installation | Browser | Heavy OS-specific installer | Zero-install static web app |
-| Scanner Lock-in | None (no dental metadata) | Single-vendor ecosystem | Multi-vendor auto-detection + ZIP |
-| Clinical Privacy | Often cloud-uploaded | Local / proprietary cloud | 100% local browser + IndexedDB + PHI mask |
-| Dental Biomechanics | None | Full | 6-DOF Articulator + Occlusogram + Model Diff + Tooth Editor |
-| Modularity & AI | Closed | Closed | Workspace SDK (`core`/`viewer`) + WebMCP (`mcp.html`) |
+| 使用門檻 | 瀏覽器免安裝 | 需安裝大型專有軟體 | 瀏覽器免安裝、可純靜態部署 |
+| 口掃廠牌相容性 | 無牙科語意與處方解析 | 綁定單一品牌生態 | 跨品牌自動辨識與壓縮包解析 |
+| 病患隱私保護 | 常需雲端上傳 | 依賴本地或專有雲 | 100% 本地瀏覽器處理 + 預設 PHI 遮罩 |
+| 臨床診斷與編修 | 僅靜態檢視 | 完整 | 動態咬合模擬、熱力圖、差異比對與互動齒列編輯 |
+| 開放與 AI 整合 | 封閉 | 封閉 | 核心與介面解耦、支援瀏覽器端 AI 工具協定 |
 
-## 5. Core Capabilities Overview
+## 5. Core Capabilities Overview (核心功能訴求總覽)
 
-1. **Zero-PHI Browser-Only Ingestion**: Procedural 14-tooth full-arch calibration sandbox (`DEMO-ARCH-01`) on startup; local drag-and-drop / file picker / multi-ZIP extraction / `?url=` loading; persistent `IndexedDB` (`DentalCAD_CaseDB`); default-on PHI anonymization.
-2. **3D Clinical Viewport**: 6 rendering shaders (`texture`, `enamel`, `plaster`, `normal`, `wireframe`, `translucent`), 6 orthodontic camera presets, multi-axis cross-section clipping, independent arch visibility & distinction.
-3. **5-View Clinical Photo 3D Texture Projection**: Automatic neutral-background silhouette cropping and normal-weighted multi-view orthographic projection onto 3D tooth crowns and gingiva.
-4. **6-DOF Virtual Articulator & Compound Stroke Mixer**: 7 articulation modes (`hinge`, `protrusion`, `lateral_left`, `lateral_right`, `chewing`, `parallel`, `compound`), Posselt envelope & custom cubic Bezier editor, vertical seekbar, and spring-back 2D mandibular joystick.
-5. **Real-Time Occlusogram Heatmap**: Dynamic inter-arch clearance calculation transformed live under mandibular excursion, with clinical Red–Orange–Yellow–Green–Cyan scale and L/R & Anterior/Posterior contact distribution telemetry.
-6. **Orthodontic Arch Biometrics & 3D Digital Caliper**: Automated U3–U3, L3–L3, U6–U6, L6–L6, Overjet, Overbite, and midline deviation metrics plus interactive 3D point-to-point measurements.
-7. **3D Model Diff Comparison**: Signed surface deviation heatmap, ghost overlay, centroid/ICP auto-alignment + manual offset, RMSD & tolerance telemetry, simulated treatment presets, and multi-case / custom STL comparison.
-8. **3D Tooth & Model Editor**: 28-FDI discrete native tooth segmentation (surface manifold region growing guided by optical enamel probability & spatial peak exclusion), edentulous site detection, anatomical healed alveolar ridge saddle on extraction/movement, rigid 3D drag/rotate/scale, Copy/Paste, Undo/Redo, 3D Tooth Library placement with clinical emergence profiles, and edited STL export.
-9. **Shareable URL State, Bilingual i18n & Clinical Themes**: Full query-string state sync, Interactive Feature Showcase (`?showcase=1` & `features.html`), EN / `zh-TW` toggle, Dark / Light clinical modes, resizable split workstation & mobile responsive layouts.
-10. **WebMCP & `ai-proxy` Integration**: Static `mcp.html` exposing 5 WebMCP tools with live `BroadcastChannel` viewer control and in-app `Ask AI` drawer.
+1. **無隱私沙盒與本地檔案匯入**：啟動即呈現內建合成示範牙弓；支援拖曳/選取本地多檔與壓縮包（含遠端連結載入）、瀏覽器本地持久化保存與預設 PHI 去識別化。
+2. **臨床 3D 雙顎檢視**：多種臨床著色表現、標準矯正攝影視角預設、上下顎獨立開關、任意軸向剖面裁切與效能資訊顯示。
+3. **多視角臨床照片 3D 貼圖投影**：將五方位臨床口內照片自然投影至 3D 牙弓模型，兼顧齒冠與牙齦色彩，並可與咬合熱力圖同時疊加判讀。
+4. **6-DOF 虛擬咬合器與複合運動控制**：支援開合、前突、左右側方、咀嚼循環、平行分離與多軸自由混合，並提供生理曲線調整、直覺時間軸與即時搖桿操控。
+5. **即時咬合接觸熱力圖（Occlusogram）**：隨下顎運動即時計算上下顎間隙並以臨床色階視覺化，呈現接觸面積、重咬區域與左右/前後接觸平衡統計。
+6. **自動化矯正指標與 3D 數位游標尺**：自動推算關鍵牙弓寬度、深度、覆咬（Overbite）、水平覆蓋（Overjet）與中線偏移，並提供 3D 兩點自由測距。
+7. **3D 模型差異比對（Model Diff）**：比對兩組不同時期或模擬方案之 3D 牙弓，提供有號偏差熱力圖、半透明疊合檢視、自動/手動對位校正與量化偏差統計。
+8. **互動式 3D 齒列與牙齒編輯器**：可依 FDI 牙位精準選取完整解剖牙冠、辨識既有缺牙區、執行單顆牙齒搬移/旋轉/縮放/刪除/還原/複製貼上/復原重做、從齒庫排牙並融合牙齦輪廓，最後匯出編修後 3D 模型。
+9. **狀態可分享、雙語與專業醫療介面**：支援透過網址分享檢視狀態、互動功能導覽、繁體中文/英文雙語切換、暗色/亮色臨床佈景與桌機/行動裝置自適應版面。
+10. **AI 助理與工具介面整合**：提供靜態瀏覽器端 AI 工具端點與頁內 AI 對話入口，支援臨床參數計算與即時檢視控制。
 
-## 6. Product Principles & Craft Commitments
+## 6. Product Principles (產品原則)
 
-1. **Clinical Accuracy First**: Faithful scanner orientation, anatomically sound tooth crowns (no flat cylindrical cutoffs or neighbor peak collisions), smooth scalloped gingival margins, and exact biometric units (`mm`, `°`, `mm²`).
-2. **Zero-PHI by Construction**: No patient `.stl`, `.xml`, `.pdf`, or photos ever committed to source or bundled in `dist/`.
-3. **Diagnostic Restraint (Impeccable Craft Floor)**: Medical CAD workstation aesthetic (`DESIGN.md`)—no marketing fluff, no gradient text, crisp tabular numerals (`tabular-nums`) for all spatial metrics and counters, smooth 60fps interactions.
-4. **Open Portability**: 100% static bundle under Apache-2.0, cleanly split into reusable packages with automated unit/integration test coverage (`covpages`).
+1. **臨床準確性優先**：維持口掃原始咬合座標與正確解剖方向；牙齒選取必須完整符合真實牙冠邊界，牙齦癒合與融合必須自然連續。
+2. **隱私設計內建（Privacy by Design）**：絕不於原始碼或建置產物夾帶病患資料，所有病患資料僅停留於使用者裝置端。
+3. **醫療工作站克制美學**：介面清晰、低干擾、無多餘行銷裝飾，所有量測數值與計數採等寬對齊呈現，維持流暢的 3D 互動體驗。
+4. **技術自主與開放可攜**：以純靜態網頁即可部署運行，允許實作方依最佳實務自由選擇適合的技術架構與演算法，只要穩定滿足規格與驗收標準。
