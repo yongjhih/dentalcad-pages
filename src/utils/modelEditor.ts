@@ -239,6 +239,17 @@ export function getLibraryItemMeta(morphology: ToothMorphologyType): ToothLibrar
   );
 }
 
+export function isNativeToothMoved(
+  edit?: NativeToothEditOperation | null
+): boolean {
+  if (!edit || edit.deleted) return false;
+  return (
+    Math.hypot(edit.offsetMm.x, edit.offsetMm.y, edit.offsetMm.z) > 0.05 ||
+    Math.abs(edit.rotationDeg) > 0.5 ||
+    Math.abs(edit.scale - 1.0) > 0.02
+  );
+}
+
 /**
  * Deletes or extracts the currently selected tooth object (placed library tooth or native tooth).
  * Records an undoable snapshot in history.
@@ -343,7 +354,7 @@ export function autoAddMatchingTooth(
       morphology = deletedSeed.morphology;
       isUpper = deletedSeed.isUpper;
       fdiHint = deletedSeed.fdi;
-      const cuspOffsetZ = (deletedSeed.isUpper ? -1 : 1) * 3.4;
+      const cuspOffsetZ = (deletedSeed.isUpper ? -1 : 1) * 2.39;
       const alignedZ = Number((deletedSeed.zOcclusal - cuspOffsetZ).toFixed(2));
       spawnPos = {
         x: Number(deletedSeed.center.x.toFixed(2)),
@@ -473,7 +484,7 @@ export function pasteToothFromClipboard(
     const edit = settings.nativeEdits[selectedNative.fdi];
     const isDeletedSite = Boolean(edit?.deleted) || !selectedNative.presentInBaseline;
     targetIsUpper = selectedNative.isUpper;
-    const cuspOffsetZ = (selectedNative.isUpper ? -1 : 1) * 3.4;
+    const cuspOffsetZ = (selectedNative.isUpper ? -1 : 1) * 2.39;
     const alignedZ = Number((selectedNative.zOcclusal - cuspOffsetZ).toFixed(2));
     targetPos = {
       x: Number((selectedNative.center.x + (isDeletedSite ? 0 : 3.2)).toFixed(2)),
@@ -864,25 +875,29 @@ export function identifyToothAtPoint3D(
   nativeEdits: Record<number, NativeToothEditOperation> = {},
   hitColor?: { r: number; g: number; b: number } | null
 ): SelectedToothTarget | null {
-  // 1. Check placed library/pasted teeth on this arch first
+  // 1. Evaluate placed library/pasted teeth on this arch using their actual scaled crown radius
   let bestPlacedId: string | null = null;
-  let bestPlacedDist = 8.5;
+  let bestPlacedScore = 1.15;
 
   for (const p of placedTeeth) {
     if (p.isUpper !== isUpper) continue;
-    const d = Math.hypot(
-      point.x - p.position.x,
-      point.y - p.position.y,
-      (point.z - p.position.z) * 0.75
-    );
-    if (d < bestPlacedDist) {
-      bestPlacedDist = d;
+    const meta = getLibraryItemMeta(p.morphology);
+    const placedRx = Math.max(3.2, meta.defaultWidthMm * 0.52 * p.scale);
+    const placedRy = Math.max(3.2, meta.defaultLengthMm * 0.52 * p.scale);
+    const subZ = (p.isUpper ? 1 : -1) * (p.subgingivalDepthMm || 0);
+    const rad = (p.rotationDeg * Math.PI) / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    const dx = point.x - p.position.x;
+    const dy = point.y - p.position.y;
+    const u = (dx * cosA + dy * sinA) / placedRx;
+    const v = (-dx * sinA + dy * cosA) / placedRy;
+    const distZ = Math.abs(point.z - (p.position.z + subZ)) / (4.2 * p.scale);
+    const score = Math.hypot(u, v, distZ * 0.55);
+    if (score < bestPlacedScore) {
+      bestPlacedScore = score;
       bestPlacedId = p.id;
     }
-  }
-
-  if (bestPlacedId) {
-    return { kind: 'placed', placedId: bestPlacedId };
   }
 
   // 2. Optical enamel check at hit point:
@@ -930,6 +945,10 @@ export function identifyToothAtPoint3D(
       bestScore = totalScore;
       bestFdi = t.fdi;
     }
+  }
+
+  if (bestPlacedId && (bestFdi === null || bestPlacedScore <= bestScore + 0.15)) {
+    return { kind: 'placed', placedId: bestPlacedId };
   }
 
   if (bestFdi !== null) {
@@ -1237,19 +1256,23 @@ export function extractToothCrownGeometry(
     const nLen = Math.hypot(nX, nY, nZ) || 1.0;
     const triNorm = { x: nX / nLen, y: nY / nLen, z: nZ / nLen };
 
-    // Check optical enamel / gingival color if available
+    // Check optical enamel / gingival color if available (only filter gingiva past mid-crown depth)
     let triangleColor: [number, number, number] | null = null;
     let isGingivalTissue = false;
+    const triDepthZ = isUpper ? mz - tooth.zOcclusal : tooth.zOcclusal - mz;
+    const crownH = Math.max(4.0, Math.abs(tooth.zCervical - tooth.zOcclusal));
 
     if (origColAttr && origColAttr.array.length >= 3) {
       triangleColor = [
-        origColAttr.getX(i0),
-        origColAttr.getY(i0),
-        origColAttr.getZ(i0),
+        (origColAttr.getX(i0) + origColAttr.getX(i1) + origColAttr.getX(i2)) / 3,
+        (origColAttr.getY(i0) + origColAttr.getY(i1) + origColAttr.getY(i2)) / 3,
+        (origColAttr.getZ(i0) + origColAttr.getZ(i1) + origColAttr.getZ(i2)) / 3,
       ];
-      const pEnamel = computeEnamelProbability(triangleColor[0], triangleColor[1], triangleColor[2]);
-      if (pEnamel < 0.20 || (triangleColor[0] - (triangleColor[1] + triangleColor[2]) * 0.5) > 0.15) {
-        isGingivalTissue = true;
+      if (triDepthZ > 0.55 * crownH) {
+        const pEnamel = computeEnamelProbability(triangleColor[0], triangleColor[1], triangleColor[2]);
+        if (pEnamel < 0.20 && (triangleColor[0] - (triangleColor[1] + triangleColor[2]) * 0.5) > 0.14) {
+          isGingivalTissue = true;
+        }
       }
     } else if (options?.pentaTextures) {
       triangleColor = samplePentaTextureColor(
@@ -1373,23 +1396,39 @@ export function createGingivaBaseGeometry(
   placedTeeth?: PlacedLibraryTooth[],
   options?: SegmentArchOptions
 ): THREE.BufferGeometry {
+  // Backup pristine unedited positions & colors ONCE on sourceGeom before any mutation
+  const srcPosAttr = sourceGeom.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!srcPosAttr) return sourceGeom.clone();
+
+  if (!sourceGeom.userData.origEditPos) {
+    sourceGeom.userData.origEditPos = new Float32Array(srcPosAttr.array as ArrayLike<number>);
+    const srcColAttr = sourceGeom.getAttribute('color') as THREE.BufferAttribute | undefined;
+    if (srcColAttr && srcColAttr.array.length === srcPosAttr.count * 3) {
+      sourceGeom.userData.origEditCol = new Float32Array(srcColAttr.array as ArrayLike<number>);
+      sourceGeom.userData.hadOrigEditCol = true;
+    } else {
+      sourceGeom.userData.hadOrigEditCol = false;
+    }
+  }
+
+  const origPos = sourceGeom.userData.origEditPos as Float32Array;
+  const origCol = sourceGeom.userData.origEditCol as Float32Array | undefined;
+
   const geom = sourceGeom.clone();
   const posAttr = geom.getAttribute('position') as THREE.BufferAttribute;
   if (!posAttr) return geom;
 
   const count = posAttr.count;
   const pos = posAttr.array as Float32Array;
+  // Always start from pristine unedited positions
+  pos.set(origPos);
 
-  // Cache original unedited positions on geom.userData
-  if (!geom.userData.origEditPos) {
-    geom.userData.origEditPos = new Float32Array(pos);
-  }
-  const origPos = geom.userData.origEditPos as Float32Array;
-
-  // Setup per-vertex colors
+  // Always start from pristine unedited vertex colors (never accumulate previous mucosal stains)
   const origColAttr = sourceGeom.getAttribute('color') as THREE.BufferAttribute | undefined;
   let col: Float32Array;
-  if (origColAttr && origColAttr.array.length === count * 3) {
+  if (origCol && origCol.length === count * 3) {
+    col = new Float32Array(origCol);
+  } else if (origColAttr && origColAttr.array.length === count * 3 && sourceGeom.userData.hadOrigEditCol) {
     col = new Float32Array(origColAttr.array);
   } else {
     col = new Float32Array(count * 3);
@@ -1403,8 +1442,21 @@ export function createGingivaBaseGeometry(
   const archTeeth = segmentedTeeth.filter((t) => t.isUpper === isUpper);
   const archPlaced = (placedTeeth || []).filter((p) => p.isUpper === isUpper);
 
-  // Check which teeth sites are currently occupied by a placed tooth:
-  // If an artificial crown is placed at an FDI site, that site is active and should NOT be carved into an empty socket!
+  // Determine which native tooth sites require alveolar socket recessing:
+  // - Deleted native teeth MUST ALWAYS be recessed (even if a new placed prosthetic tooth occupies the site!)
+  // - Displaced / rotated / scaled native teeth MUST be recessed so the static underlying crown does not ghost
+  // - Or all sites if forceAllRecessed is explicitly set
+  const recessedFdis = new Set<number>();
+  for (const t of archTeeth) {
+    const edit = nativeEdits?.[t.fdi];
+    const isDeleted = Boolean(edit?.deleted);
+    const isMoved = isNativeToothMoved(edit);
+
+    if (forceAllRecessed || isDeleted || isMoved) {
+      recessedFdis.add(t.fdi);
+    }
+  }
+
   const placedFdiSet = new Set<number>();
   for (const p of archPlaced) {
     if (p.fdiHint) placedFdiSet.add(p.fdiHint);
@@ -1415,28 +1467,6 @@ export function createGingivaBaseGeometry(
       ) {
         placedFdiSet.add(t.fdi);
       }
-    }
-  }
-
-  // Determine which tooth sites require alveolar socket recessing:
-  // - Truly empty extracted sites (native tooth deleted, and NO placed tooth occupying the site)
-  // - Sites where the native tooth has been moved away from its native position
-  // - Or all sites if forceAllRecessed is explicitly set (e.g. edentulous base inspection)
-  const recessedFdis = new Set<number>();
-  for (const t of archTeeth) {
-    const edit = nativeEdits?.[t.fdi];
-    const isDeleted = Boolean(edit?.deleted);
-    const isMoved = Boolean(
-      edit &&
-      !isDeleted &&
-      (Math.hypot(edit.offsetMm.x, edit.offsetMm.y, edit.offsetMm.z) > 0.35 ||
-        Math.abs(edit.rotationDeg) > 0.5 ||
-        Math.abs(edit.scale - 1.0) > 0.05)
-    );
-
-    const isOccupiedByPlaced = placedFdiSet.has(t.fdi);
-    if (forceAllRecessed || (isDeleted && !isOccupiedByPlaced) || isMoved) {
-      recessedFdis.add(t.fdi);
     }
   }
 
@@ -1492,12 +1522,15 @@ export function createGingivaBaseGeometry(
         const edit = nativeEdits?.[t.fdi];
         const isDeleted = Boolean(edit?.deleted);
         const moveDist = edit ? Math.hypot(edit.offsetMm.x, edit.offsetMm.y, edit.offsetMm.z) : 0;
+        const rotFactor = edit ? Math.abs(edit.rotationDeg) / 8.0 : 0;
+        const scaleFactor = edit ? Math.abs((edit.scale || 1.0) - 1.0) / 0.08 : 0;
+        const transformMag = Math.max(moveDist / 1.2, rotFactor, scaleFactor);
         const moveScale =
           isDeleted || forceAllRecessed
             ? 1.0
-            : moveDist < 0.05
+            : transformMag < 0.04
             ? 0.0
-            : Math.min(1.0, moveDist / 1.5);
+            : Math.min(1.0, Math.max(0.65, transformMag));
         const dist2 = u * u + v * v;
         if (dist2 <= 1.25) {
           const dist = Math.sqrt(dist2);
@@ -1703,29 +1736,29 @@ export function createLibraryToothGeometry(
   let crownHeight = 5.2;
 
   if (morphology === 'central') {
-    ru = 3.6;
-    rv = isUpper ? 4.3 : 3.0;
-    crownHeight = isUpper ? 6.2 : 5.4;
+    ru = 3.8;
+    rv = isUpper ? 4.4 : 3.2;
+    crownHeight = isUpper ? 6.8 : 5.8;
   } else if (morphology === 'lateral') {
-    ru = 3.4;
-    rv = isUpper ? 3.5 : 3.1;
-    crownHeight = isUpper ? 5.8 : 5.2;
+    ru = 3.6;
+    rv = isUpper ? 3.7 : 3.2;
+    crownHeight = isUpper ? 6.4 : 5.5;
   } else if (morphology === 'canine') {
-    ru = 4.1;
-    rv = 3.9;
-    crownHeight = isUpper ? 6.4 : 5.8;
+    ru = 4.2;
+    rv = 4.0;
+    crownHeight = isUpper ? 6.8 : 6.2;
   } else if (morphology === 'premolar') {
-    ru = 4.4;
-    rv = 3.7;
-    crownHeight = 5.2;
+    ru = 4.5;
+    rv = 3.9;
+    crownHeight = 6.4;
   } else if (morphology === 'molar1') {
-    ru = 5.2;
-    rv = 5.1;
-    crownHeight = 5.2;
+    ru = 5.3;
+    rv = 5.2;
+    crownHeight = 6.0;
   } else if (morphology === 'molar2') {
     ru = 4.9;
     rv = 4.7;
-    crownHeight = 5.0;
+    crownHeight = 5.2;
   }
 
   const sign = isUpper ? -1 : 1; // Upper crown tip points toward -Z, cervical collar toward +Z
@@ -1923,6 +1956,11 @@ export function restoreNativeGeometryBeforeEdits(geom: THREE.BufferGeometry): vo
     }
   } else if (geom.userData.hadOrigEditCol === false) {
     geom.deleteAttribute('color');
+  }
+
+  if (origPos) {
+    geom.computeVertexNormals();
+    geom.computeBoundingBox();
   }
 }
 
@@ -2200,7 +2238,12 @@ export function exportEditedArchToBinaryStl(
     if (item.isUpper !== isUpper) continue;
     const tGeom = createLibraryToothGeometry(item.morphology, item.isUpper, item.emergenceProfile);
     const mat = new THREE.Matrix4();
-    const pos = new THREE.Vector3(item.position.x, item.position.y, item.position.z);
+    const subgingivalOffsetZ = (item.isUpper ? 1 : -1) * (item.subgingivalDepthMm || 0);
+    const pos = new THREE.Vector3(
+      item.position.x,
+      item.position.y,
+      item.position.z + subgingivalOffsetZ
+    );
     const quat = new THREE.Quaternion().setFromEuler(
       new THREE.Euler(0, 0, (item.rotationDeg * Math.PI) / 180)
     );

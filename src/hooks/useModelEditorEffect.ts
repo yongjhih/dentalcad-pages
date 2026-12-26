@@ -8,6 +8,7 @@ import { MandibularKinematicsResult } from '../utils/articulatorKinematics';
 import { LoadedPentaTextures } from '../utils/pentaTextureShader';
 import {
   DEFAULT_MODEL_EDIT_SETTINGS,
+  isNativeToothMoved,
   segmentArchGeometryTeeth,
   restoreNativeGeometryBeforeEdits,
   extractToothCrownGeometry,
@@ -181,10 +182,47 @@ export function useModelEditorEffect({
       lowerMesh.geometry.computeVertexNormals();
     }
 
-    // Refresh gingiva material with healthy mucosal coral-rose shading
+    // Refresh gingiva material: when an arch has active extractions/moves/placed teeth,
+    // use vertex-colored physical material so healed pink mucosal sockets render faithfully
+    // instead of being overwritten by a stale pre-extraction photo texture.
     if (!settings.modelDiff?.enabled) {
-      upperMesh.material = createDentalMaterial(true, upperMesh.geometry);
-      lowerMesh.material = createDentalMaterial(false, lowerMesh.geometry);
+      const hasArchEdits = (isUpperArch: boolean) => {
+        const hasNativeMod = segmentedTeeth.some((t) => {
+          if (t.isUpper !== isUpperArch) return false;
+          const op = modelEdit.nativeEdits[t.fdi];
+          return Boolean(op?.deleted) || isNativeToothMoved(op);
+        });
+        const hasPlacedMod = (modelEdit.placedTeeth || []).some((p) => p.isUpper === isUpperArch);
+        return hasNativeMod || hasPlacedMod || forceAllRecessed;
+      };
+
+      const makeEditedGingivaMat = (geom: THREE.BufferGeometry) => {
+        const mat = new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          vertexColors: Boolean(geom.getAttribute('color')),
+          roughness: 0.34,
+          metalness: 0.02,
+          clearcoat: 0.35,
+          clearcoatRoughness: 0.24,
+          ior: 1.48,
+          side: THREE.DoubleSide,
+          wireframe: settings.wireframeOverlay || settings.shadingMode === 'wireframe',
+        });
+        mat.clippingPlanes =
+          settings.clippingEnabled && clippingPlaneRef.current ? [clippingPlaneRef.current] : [];
+        return mat;
+      };
+
+      const prevUpperMat = upperMesh.material;
+      const prevLowerMat = lowerMesh.material;
+      upperMesh.material = hasArchEdits(true)
+        ? makeEditedGingivaMat(upperMesh.geometry)
+        : createDentalMaterial(true, upperMesh.geometry);
+      lowerMesh.material = hasArchEdits(false)
+        ? makeEditedGingivaMat(lowerMesh.geometry)
+        : createDentalMaterial(false, lowerMesh.geometry);
+      if (prevUpperMat && !Array.isArray(prevUpperMat)) prevUpperMat.dispose();
+      if (prevLowerMat && !Array.isArray(prevLowerMat)) prevLowerMat.dispose();
     }
 
     // B. Discrete Native Tooth Objects setup
@@ -220,13 +258,7 @@ export function useModelEditorEffect({
         const isSelected =
           modelEdit.selectedTarget?.kind === 'native' &&
           modelEdit.selectedTarget.fdi === t.fdi;
-        const isMoved = Boolean(
-          edit &&
-          !isDeleted &&
-          (Math.hypot(edit.offsetMm.x, edit.offsetMm.y, edit.offsetMm.z) > 0.35 ||
-            Math.abs(edit.rotationDeg) > 0.5 ||
-            Math.abs(edit.scale - 1.0) > 0.05)
-        );
+        const isMoved = isNativeToothMoved(edit);
 
         if (!toothMesh) {
           const mat = new THREE.MeshPhysicalMaterial({
@@ -374,7 +406,8 @@ export function useModelEditorEffect({
       mat.clippingPlanes = clippingPlanes;
 
       const mesh = new THREE.Mesh(baseGeom, mat);
-      mesh.position.set(item.position.x, item.position.y, item.position.z);
+      const subgingivalOffsetZ = (item.isUpper ? 1 : -1) * (item.subgingivalDepthMm || 0);
+      mesh.position.set(item.position.x, item.position.y, item.position.z + subgingivalOffsetZ);
       mesh.rotation.set(0, 0, (item.rotationDeg * Math.PI) / 180);
       mesh.scale.setScalar(item.scale);
       mesh.userData = {

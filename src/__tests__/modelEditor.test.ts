@@ -590,4 +590,230 @@ describe('3D Dental Model & Tooth Editor Engine (modelEditor.ts)', () => {
     expect(colAttr.getY(0)).toBeCloseTo(240 / 255, 1);
     expect(colAttr.getZ(0)).toBeCloseTo(230 / 255, 1);
   });
+
+  // =========================================================================
+  // Regression & Lifecycle Verification Suite: Add, Move, Delete & Restore
+  // =========================================================================
+
+  it('preserves pristine source geometry across delete -> restore and move -> reset cycles (no permanent corruption)', () => {
+    const upperGeom = createProceduralDentalArchGeometry(true);
+    const upperTeeth = segmentArchGeometryTeeth(upperGeom, true);
+    const tooth25 = upperTeeth.find((t) => t.fdi === 25)!;
+
+    // Capture pristine baseline positions & colors before any editor mutations
+    const baselinePos = new Float32Array(upperGeom.getAttribute('position').array as Float32Array);
+    const baselineCol = new Float32Array(upperGeom.getAttribute('color').array as Float32Array);
+
+    // Simulate useModelEditorEffect step: apply gingiva base (delete #25) onto live arch geometry
+    const deletedEdits = {
+      25: { fdi: 25 as const, deleted: true, offsetMm: { x: 0, y: 0, z: 0 }, rotationDeg: 0, scale: 1 },
+    };
+    const gingivaAfterDelete = createGingivaBaseGeometry(
+      upperGeom,
+      upperTeeth,
+      true,
+      deletedEdits
+    );
+    upperGeom.setAttribute('position', gingivaAfterDelete.getAttribute('position'));
+    upperGeom.setAttribute('color', gingivaAfterDelete.getAttribute('color'));
+
+    // Verify tooth #25 crown was actually recessed upward (+Z for upper arch) after delete
+    let maxCrownDropMm = 0;
+    const afterDelPos = upperGeom.getAttribute('position').array as Float32Array;
+    for (let i = 0; i < baselinePos.length / 3; i++) {
+      const dx = baselinePos[i * 3] - tooth25.center.x;
+      const dy = baselinePos[i * 3 + 1] - tooth25.center.y;
+      if (Math.hypot(dx, dy) < 2.2) {
+        const deltaZ = afterDelPos[i * 3 + 2] - baselinePos[i * 3 + 2];
+        if (deltaZ > maxCrownDropMm) maxCrownDropMm = deltaZ;
+      }
+    }
+    expect(maxCrownDropMm).toBeGreaterThan(1.0);
+
+    // Now RESTORE #25 (empty nativeEdits) via createGingivaBaseGeometry -> must match baseline EXACTLY!
+    const gingivaAfterRestore = createGingivaBaseGeometry(upperGeom, upperTeeth, true, {});
+    upperGeom.setAttribute('position', gingivaAfterRestore.getAttribute('position'));
+    upperGeom.setAttribute('color', gingivaAfterRestore.getAttribute('color'));
+
+    const restoredPos = upperGeom.getAttribute('position').array as Float32Array;
+    const restoredCol = upperGeom.getAttribute('color').array as Float32Array;
+
+    let maxPosDiff = 0;
+    let maxColDiff = 0;
+    for (let i = 0; i < baselinePos.length; i++) {
+      maxPosDiff = Math.max(maxPosDiff, Math.abs(restoredPos[i] - baselinePos[i]));
+      maxColDiff = Math.max(maxColDiff, Math.abs(restoredCol[i] - baselineCol[i]));
+    }
+    expect(maxPosDiff).toBeLessThan(1e-4);
+    expect(maxColDiff).toBeLessThan(1e-4);
+  });
+
+  it('keeps deleted native tooth recessed underneath a newly added placed tooth (no double-crown protrusion)', () => {
+    const upperGeom = createProceduralDentalArchGeometry(true);
+    const upperTeeth = segmentArchGeometryTeeth(upperGeom, true);
+    const tooth25 = upperTeeth.find((t) => t.fdi === 25)!;
+    const baselinePos = new Float32Array(upperGeom.getAttribute('position').array as Float32Array);
+
+    const nativeEdits = {
+      25: { fdi: 25 as const, deleted: true, offsetMm: { x: 0, y: 0, z: 0 }, rotationDeg: 0, scale: 1 },
+    };
+
+    // Place a new prosthetic tooth right at deleted #25
+    let settings: ModelEditSettings = {
+      ...DEFAULT_MODEL_EDIT_SETTINGS,
+      enabled: true,
+      selectedTarget: { kind: 'native', fdi: 25 },
+      nativeEdits,
+    };
+    settings = autoAddMatchingTooth(settings, upperTeeth, true);
+    expect(settings.placedTeeth).toHaveLength(1);
+
+    // Build gingiva base with BOTH deleted #25 AND placed prosthetic tooth at #25
+    const gingivaWithReplacement = createGingivaBaseGeometry(
+      upperGeom,
+      upperTeeth,
+      true,
+      nativeEdits,
+      false,
+      settings.placedTeeth
+    );
+    const posArr = gingivaWithReplacement.getAttribute('position').array as Float32Array;
+
+    // The original native #25 occlusal cusp (lowest Z on upper arch) MUST be recessed apically (+Z),
+    // NOT left protruding at its unedited occlusal summit!
+    let origMinZ = Infinity;
+    let newMinZ = Infinity;
+    for (let i = 0; i < baselinePos.length / 3; i++) {
+      const dx = baselinePos[i * 3] - tooth25.center.x;
+      const dy = baselinePos[i * 3 + 1] - tooth25.center.y;
+      if (Math.hypot(dx, dy) < 2.0) {
+        if (baselinePos[i * 3 + 2] < origMinZ) origMinZ = baselinePos[i * 3 + 2];
+        if (posArr[i * 3 + 2] < newMinZ) newMinZ = posArr[i * 3 + 2];
+      }
+    }
+    expect(newMinZ - origMinZ).toBeGreaterThan(1.0);
+  });
+
+  it('cleanly reverts gingival collar deformation after adding, moving, and deleting a placed tooth', () => {
+    const lowerGeom = createProceduralDentalArchGeometry(false);
+    const lowerTeeth = segmentArchGeometryTeeth(lowerGeom, false);
+    const baselinePos = new Float32Array(lowerGeom.getAttribute('position').array as Float32Array);
+
+    // Step 1: Add a placed tooth at #35
+    let settings: ModelEditSettings = {
+      ...DEFAULT_MODEL_EDIT_SETTINGS,
+      enabled: true,
+      selectedTarget: { kind: 'native', fdi: 35 },
+    };
+    settings = autoAddMatchingTooth(settings, lowerTeeth, false);
+    const placed1 = createGingivaBaseGeometry(lowerGeom, lowerTeeth, false, {}, false, settings.placedTeeth);
+    lowerGeom.setAttribute('position', placed1.getAttribute('position'));
+    lowerGeom.setAttribute('color', placed1.getAttribute('color'));
+
+    // Step 2: Move the placed tooth +6mm mesially
+    settings = {
+      ...settings,
+      placedTeeth: settings.placedTeeth.map((p) => ({
+        ...p,
+        position: { ...p.position, y: p.position.y - 6.0 },
+      })),
+    };
+    const placed2 = createGingivaBaseGeometry(lowerGeom, lowerTeeth, false, {}, false, settings.placedTeeth);
+    lowerGeom.setAttribute('position', placed2.getAttribute('position'));
+    lowerGeom.setAttribute('color', placed2.getAttribute('color'));
+
+    // Step 3: Delete the placed tooth -> gingiva must restore cleanly to original baseline!
+    settings = deleteSelectedTooth(settings);
+    expect(settings.placedTeeth).toHaveLength(0);
+    const afterDeletePlaced = createGingivaBaseGeometry(lowerGeom, lowerTeeth, false, {}, false, []);
+    const finalPos = afterDeletePlaced.getAttribute('position').array as Float32Array;
+
+    let maxErr = 0;
+    for (let i = 0; i < baselinePos.length; i++) {
+      maxErr = Math.max(maxErr, Math.abs(finalPos[i] - baselinePos[i]));
+    }
+    expect(maxErr).toBeLessThan(1e-4);
+  });
+
+  it('recesses socket cleanly when moving, rotating, or scaling a native tooth and exports moved crown + placed subgingival depth', () => {
+    const upperGeom = createProceduralDentalArchGeometry(true);
+    const upperTeeth = segmentArchGeometryTeeth(upperGeom, true);
+    const tooth11 = upperTeeth.find((t) => t.fdi === 11)!;
+    const baselinePos = new Float32Array(upperGeom.getAttribute('position').array as Float32Array);
+
+    // Pure rotation (15 deg) with 0 translation must still recess original static crown on gingiva base
+    const rotatedEdits = {
+      11: {
+        fdi: 11 as const,
+        deleted: false,
+        offsetMm: { x: 0, y: 0, z: 0 },
+        rotationDeg: 15,
+        scale: 1.0,
+      },
+    };
+    const gingivaRot = createGingivaBaseGeometry(upperGeom, upperTeeth, true, rotatedEdits);
+    const rotPos = gingivaRot.getAttribute('position').array as Float32Array;
+
+    let maxRecess = 0;
+    for (let i = 0; i < baselinePos.length / 3; i++) {
+      const dx = baselinePos[i * 3] - tooth11.center.x;
+      const dy = baselinePos[i * 3 + 1] - tooth11.center.y;
+      if (Math.hypot(dx, dy) < 2.0) {
+        maxRecess = Math.max(maxRecess, rotPos[i * 3 + 2] - baselinePos[i * 3 + 2]);
+      }
+    }
+    expect(maxRecess).toBeGreaterThan(0.8);
+
+    // Export STL with subgingivalDepthMm = 0 vs subgingivalDepthMm = 2.0 -> vertex Z must shift apically (+2.0mm for upper)
+    const placedShallow = {
+      id: 'p-shallow',
+      labelZh: '上顎 小臼齒',
+      labelEn: 'Upper Premolar',
+      morphology: 'premolar' as const,
+      isUpper: true,
+      position: { x: 20, y: -18, z: 2.0 },
+      rotationDeg: 0,
+      scale: 1.0,
+      subgingivalDepthMm: 0,
+    };
+    const placedDeep = { ...placedShallow, id: 'p-deep', subgingivalDepthMm: 2.0 };
+
+    const emptyGeom = new THREE.BufferGeometry();
+    const stlShallow = exportEditedArchToBinaryStl(emptyGeom, [placedShallow], true);
+    const stlDeep = exportEditedArchToBinaryStl(emptyGeom, [placedDeep], true);
+
+    const viewShallow = new DataView(stlShallow);
+    const viewDeep = new DataView(stlDeep);
+    // Compare Z coordinate of first triangle's first vertex (byte offset 84 + 12 + 8 = 104)
+    const zShallow = viewShallow.getFloat32(104, true);
+    const zDeep = viewDeep.getFloat32(104, true);
+    expect(zDeep - zShallow).toBeCloseTo(2.0, 2);
+  });
+
+  it('does not let a placed tooth steal raycast selection from an adjacent intact native tooth', () => {
+    const upperGeom = createProceduralDentalArchGeometry(true);
+    const upperTeeth = segmentArchGeometryTeeth(upperGeom, true);
+    const tooth25 = upperTeeth.find((t) => t.fdi === 25)!;
+    const tooth24 = upperTeeth.find((t) => t.fdi === 24)!;
+
+    const placedAt25 = {
+      id: 'placed-25',
+      labelZh: '#25 假牙',
+      labelEn: '#25 Prosthetic',
+      morphology: 'premolar' as const,
+      isUpper: true,
+      fdiHint: 25 as const,
+      position: { ...tooth25.center },
+      rotationDeg: tooth25.angleDeg,
+      scale: 1.0,
+    };
+
+    // Clicking right on neighboring native tooth #24 must select #24, NOT placed-25!
+    const pick24 = identifyToothAtPoint3D(tooth24.center, true, upperTeeth, [placedAt25], {});
+    expect(pick24).toEqual({ kind: 'native', fdi: 24 });
+
+    // Clicking right on placed-25 must still select placed-25
+    const pick25 = identifyToothAtPoint3D(tooth25.center, true, upperTeeth, [placedAt25], {});
+    expect(pick25).toEqual({ kind: 'placed', placedId: 'placed-25' });
+  });
 });

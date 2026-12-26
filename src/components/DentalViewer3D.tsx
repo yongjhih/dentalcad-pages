@@ -1473,19 +1473,19 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
     if (settings.modelEdit?.enabled && !settings.caliperToolActive) {
       const modelEdit = settings.modelEdit;
 
-      // 1A. Raycast directly against discrete Tooth Objects (Native 3D Teeth & Placed Library Teeth)
+      // 1A. Raycast directly against VISIBLE discrete Tooth Objects (Placed Library Teeth first, then Native 3D Teeth)
       const toothTargets: THREE.Object3D[] = [];
       if (placedUpperGroupRef.current && settings.showUpper) {
-        toothTargets.push(...placedUpperGroupRef.current.children);
+        toothTargets.push(...placedUpperGroupRef.current.children.filter((c) => c.visible));
       }
       if (placedLowerGroupRef.current && settings.showLower) {
-        toothTargets.push(...placedLowerGroupRef.current.children);
+        toothTargets.push(...placedLowerGroupRef.current.children.filter((c) => c.visible));
       }
       if (nativeUpperGroupRef.current && settings.showUpper) {
-        toothTargets.push(...nativeUpperGroupRef.current.children);
+        toothTargets.push(...nativeUpperGroupRef.current.children.filter((c) => c.visible));
       }
       if (nativeLowerGroupRef.current && settings.showLower) {
-        toothTargets.push(...nativeLowerGroupRef.current.children);
+        toothTargets.push(...nativeLowerGroupRef.current.children.filter((c) => c.visible));
       }
 
       const toothHits =
@@ -1541,9 +1541,10 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
           }));
 
           if (
-            modelEdit.toolMode === 'drag' ||
-            (modelEdit.selectedTarget?.kind === 'native' &&
-              modelEdit.selectedTarget.fdi === fdi)
+            !modelEdit.nativeEdits[fdi]?.deleted &&
+            (modelEdit.toolMode === 'drag' ||
+              (modelEdit.selectedTarget?.kind === 'native' &&
+                modelEdit.selectedTarget.fdi === fdi))
           ) {
             const curEdit = modelEdit.nativeEdits[fdi];
             dragStartSnapshotRef.current = createModelEditSnapshot(modelEdit);
@@ -1621,6 +1622,7 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
           if (
             picked.kind === 'native' &&
             picked.fdi &&
+            !modelEdit.nativeEdits[picked.fdi]?.deleted &&
             (modelEdit.toolMode === 'drag' ||
               (modelEdit.selectedTarget?.kind === 'native' &&
                 modelEdit.selectedTarget.fdi === picked.fdi))
@@ -1686,7 +1688,15 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(ndc, camera);
 
-    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -dragState.startWorldPt.z);
+    // Use occlusal XY plane when viewing mostly top-down/bottom-up, and camera-facing plane
+    // in frontal/buccal/isometric views so dragging works smoothly from EVERY camera angle (X, Y, and Z).
+    const camDir = new THREE.Vector3();
+    camera.getWorldDirection(camDir);
+    const isOcclusalView = Math.abs(camDir.z) > 0.72;
+    const dragPlane = isOcclusalView
+      ? new THREE.Plane(new THREE.Vector3(0, 0, 1), -dragState.startWorldPt.z)
+      : new THREE.Plane().setFromNormalAndCoplanarPoint(camDir.clone().negate(), dragState.startWorldPt);
+
     const intersectPt = new THREE.Vector3();
     if (!raycaster.ray.intersectPlane(dragPlane, intersectPt)) return;
 
@@ -1707,14 +1717,16 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
 
     const dx = Number(delta.x.toFixed(2));
     const dy = Number(delta.y.toFixed(2));
-    if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+    const dz = isOcclusalView ? 0 : Number(delta.z.toFixed(2));
+    if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05 || Math.abs(dz) > 0.05) {
       hasDraggedRef.current = true;
     }
 
     if (dragState.target.kind === 'placed' && dragState.target.placedId) {
       const placedId = dragState.target.placedId;
-      const nextX = Number((dragState.initialPosOrOffset.x + dx).toFixed(2));
-      const nextY = Number((dragState.initialPosOrOffset.y + dy).toFixed(2));
+      const nextX = Math.max(-40, Math.min(40, Number((dragState.initialPosOrOffset.x + dx).toFixed(2))));
+      const nextY = Math.max(-55, Math.min(25, Number((dragState.initialPosOrOffset.y + dy).toFixed(2))));
+      const nextZ = Math.max(-25, Math.min(25, Number((dragState.initialPosOrOffset.z + dz).toFixed(2))));
       onSettingsChange((prev) => {
         const cur = prev.modelEdit || DEFAULT_MODEL_EDIT_SETTINGS;
         return {
@@ -1723,7 +1735,7 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
             ...cur,
             placedTeeth: cur.placedTeeth.map((p) =>
               p.id === placedId
-                ? { ...p, position: { ...p.position, x: nextX, y: nextY } }
+                ? { ...p, position: { ...p.position, x: nextX, y: nextY, z: nextZ } }
                 : p
             ),
           },
@@ -1738,6 +1750,10 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
       const nextY = Math.max(
         -18,
         Math.min(18, Number((dragState.initialPosOrOffset.y + dy).toFixed(2)))
+      );
+      const nextZ = Math.max(
+        -12,
+        Math.min(12, Number((dragState.initialPosOrOffset.z + dz).toFixed(2)))
       );
       onSettingsChange((prev) => {
         const cur = prev.modelEdit || DEFAULT_MODEL_EDIT_SETTINGS;
@@ -1760,6 +1776,7 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
                   ...prevOp.offsetMm,
                   x: nextX,
                   y: nextY,
+                  z: nextZ,
                 },
               },
             },

@@ -934,15 +934,31 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                 <button
                   type="button"
                   data-testid="editor-reset-tooth-btn"
-                  onClick={() =>
-                    updateSelectedNativeEdit((op) => ({
-                      ...op,
-                      deleted: false,
-                      offsetMm: { x: 0, y: 0, z: 0 },
-                      rotationDeg: 0,
-                      scale: 1,
-                    }))
-                  }
+                  onClick={() => {
+                    onSettingsChange((prev) => {
+                      const cur = pushModelEditSnapshot(
+                        prev.modelEdit || DEFAULT_MODEL_EDIT_SETTINGS
+                      );
+                      const fdi = selectedNative.fdi;
+                      return {
+                        ...prev,
+                        modelEdit: {
+                          ...cur,
+                          enabled: true,
+                          nativeEdits: {
+                            ...cur.nativeEdits,
+                            [fdi]: {
+                              fdi,
+                              deleted: false,
+                              offsetMm: { x: 0, y: 0, z: 0 },
+                              rotationDeg: 0,
+                              scale: 1,
+                            },
+                          },
+                        },
+                      };
+                    });
+                  }}
                   className="text-violet-600 dark:text-violet-400 hover:underline font-medium"
                 >
                   {tr(locale, '重設此牙位移', 'Reset Tooth')}

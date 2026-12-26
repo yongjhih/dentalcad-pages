@@ -259,7 +259,7 @@ export const ViewportEditorBanner: React.FC<ViewportEditorBannerProps> = ({
   return (
     <div
       data-testid="viewport-editor-banner"
-      className="absolute top-14 left-12 sm:left-14 right-2.5 sm:right-auto z-30 bg-white/95 dark:bg-[#0f172a]/95 border border-violet-500/50 rounded-lg px-2.5 py-1.5 shadow-lg flex flex-wrap items-center gap-1.5 text-xs max-w-2xl"
+      className="absolute top-[104px] left-[76px] right-2.5 sm:right-auto z-30 bg-white/95 dark:bg-[#0f172a]/95 border border-violet-500/50 rounded-lg px-2.5 py-1.5 shadow-lg flex flex-wrap items-center gap-1.5 text-xs max-w-2xl"
     >
       <div className="flex items-center gap-1.5 pr-1.5 border-r border-slate-200 dark:border-slate-800">
         <Wand2 className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 flex-shrink-0" />
