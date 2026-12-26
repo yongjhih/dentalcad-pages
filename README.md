@@ -1,8 +1,11 @@
 # DentalCAD Pages — Universal Intraoral Scanner 3D CAD & Articulator
 
+[![Zero-PHI](https://img.shields.io/badge/Privacy-Zero--PHI%20%7C%20100%25%20Client--Side-0ea5e9.svg)](#-zero-phi-preload--pure-browser-ingestion-architecture)
 [![Coverage](https://yongjhih.github.io/dentalcad-pages/covpages/badge.svg)](https://yongjhih.github.io/dentalcad-pages/covpages/)
 [![MCP Pages: Connect](https://img.shields.io/badge/MCP%20Pages-Connect-238636?logo=github&logoColor=white)](https://yongjhih.github.io/ai-proxy/dashboard#add-url=https%3A%2F%2Fyongjhih.github.io%2Fdentalcad-pages%2Fmcp)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
+
+> **Zero-PHI** — **DentalCAD Pages** is a vendor-neutral, 100% client-side, Zero-PHI clinical 3D Dental CAD, 6-DOF Virtual Articulator, 3D Model Diff & Interactive Tooth Editor workstation.
 
 **[English](#english) | [繁體中文](#繁體中文)**
 
@@ -10,13 +13,14 @@
 
 ## English
 
-**DentalCAD Pages** (`dentalcad-pages`) is a clinical-grade, vendor-neutral **Universal Intraoral Scanner 3D CAD & Occlusal Articulation Workstation** built with **React 18**, **TypeScript**, **Three.js**, and **Tailwind CSS** (conforming to **Impeccable** and **shadcn/ui** design standards).
+**DentalCAD Pages** (`dentalcad-pages`) is a vendor-neutral, 100% client-side, **Zero-PHI** clinical 3D Dental CAD, Occlusal Articulation, Model Diff & Interactive Tooth Editing workstation built with **React 18**, **TypeScript**, **Three.js**, and **Tailwind CSS** (conforming to **Impeccable** and **shadcn/ui** design standards).
 
-It supports intraoral scans from **3Shape TRIOS**, **Medit i-Series**, **Shining 3D Aoralscan**, **Carestream**, and standard `.stl` / `.zip` dental arch bundles — running 100% client-side in the browser with **6-DOF mandibular kinematics**, **real-time Occlusogram bite contact heatmaps**, **5-view clinical photo orthographic texture projection**, **3D digital caliper biometrics**, **MCP Pages (`mcp.html`) + `ai-proxy` Ask AI assistant**, and **covpages test coverage reporting**.
+It supports intraoral scans from **3Shape TRIOS**, **Medit i-Series**, **Shining 3D Aoralscan**, **Carestream**, and standard `.stl` / `.zip` dental arch bundles — running 100% client-side in the browser with **6-DOF mandibular kinematics**, **real-time Occlusogram bite contact heatmaps**, **5-view clinical photo orthographic texture projection**, **3D digital caliper biometrics**, **3D Model Diff comparison**, **interactive 3D Tooth & Model Editing**, **MCP Pages (`mcp.html`) + `ai-proxy` Ask AI assistant**, and **covpages test coverage reporting**.
 
 - **Live Demo (GitHub Pages)**: https://yongjhih.github.io/dentalcad-pages/
 - **MCP Pages Endpoint (`mcp.html`)**: https://yongjhih.github.io/dentalcad-pages/mcp.html
 - **Test Coverage Report (`covpages`)**: https://yongjhih.github.io/dentalcad-pages/covpages/
+- **Docs**: [Product Proposition (`PRODUCT.md`)](./PRODUCT.md) · [Specification (`SPEC.md`)](./SPEC.md) · [AI Agent Prompt (`prompt.md`)](./prompt.md) · [De-Identified Dev Log (`CONVERSATION.md`)](./CONVERSATION.md)
 - **Repository**: https://github.com/yongjhih/dentalcad-pages
 - **License**: [Apache License 2.0](./LICENSE)
 
@@ -115,11 +119,14 @@ npm run build
 
 ## 繁體中文
 
-**DentalCAD Pages** (`dentalcad-pages`) 是一個符合 **Impeccable** 規範與 **shadcn/ui** 設計語言的**跨品牌口掃機通用臨床 3D CAD 與咬合運動模擬工作站**。支援 **3Shape TRIOS**、**Medit i-Series**、**Shining 3D Aoralscan**、**Carestream** 及各類標準 `.stl` / `.zip` 牙弓模型，透過 **Three.js** 在純瀏覽器環境中即時進行 **6-DOF 下顎生理運動模擬**、**咬合接觸熱力圖 (Occlusogram)**、**五方位臨床照片 3D 正交投影貼圖**、**3D 數位游標尺測距**，並整合 **MCP Pages (`mcp.html`)**、**`ai-proxy` Ask AI 智慧助手**與 **covpages 測試覆蓋率報告**。
+> **Zero-PHI** — **DentalCAD Pages** 是一個跨品牌、100% 純瀏覽器端執行、零病患隱私外洩（Zero-PHI）的臨床級 3D 牙科 CAD、虛擬咬合器、模型差異比對與互動齒列編輯工作站。
+
+**DentalCAD Pages** (`dentalcad-pages`) 符合 **Impeccable** 規範與 **shadcn/ui** 設計語言，支援 **3Shape TRIOS**、**Medit i-Series**、**Shining 3D Aoralscan**、**Carestream** 及各類標準 `.stl` / `.zip` 牙弓模型，透過 **Three.js** 在純瀏覽器環境中即時進行 **6-DOF 下顎生理運動模擬**、**咬合接觸熱力圖 (Occlusogram)**、**五方位臨床照片 3D 正交投影貼圖**、**3D 數位游標尺測距**、**3D 模型差異比對 (Model Diff)**、**互動式 3D 齒列與牙齒編輯**，並整合 **MCP Pages (`mcp.html`)**、**`ai-proxy` Ask AI 智慧助手**與 **covpages 測試覆蓋率報告**。
 
 - **線上展示 (GitHub Pages)**：https://yongjhih.github.io/dentalcad-pages/
 - **MCP Pages 工具端點 (`mcp.html`)**：https://yongjhih.github.io/dentalcad-pages/mcp.html
 - **測試覆蓋率報告 (`covpages`)**：https://yongjhih.github.io/dentalcad-pages/covpages/
+- **專案文件**：[產品訴求 (`PRODUCT.md`)](./PRODUCT.md) · [產品規格 (`SPEC.md`)](./SPEC.md) · [AI 實作導引 (`prompt.md`)](./prompt.md) · [去識別化開發對話紀錄 (`CONVERSATION.md`)](./CONVERSATION.md)
 - **GitHub 儲存庫**：https://github.com/yongjhih/dentalcad-pages
 - **開源授權**：[Apache License 2.0](./LICENSE)
 
