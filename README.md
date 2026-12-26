@@ -1,4 +1,4 @@
-# DentalCAD Pages — Universal Intraoral Scanner 3D CAD & Articulator
+# DentalCAD Pages — Zero-PHI Universal Intraoral Scanner 3D CAD & Articulator
 
 [![Zero-PHI](https://img.shields.io/badge/Privacy-Zero--PHI%20%7C%20100%25%20Client--Side-0ea5e9.svg)](#-zero-phi-preload--pure-browser-ingestion-architecture)
 [![Coverage](https://yongjhih.github.io/dentalcad-pages/covpages/badge.svg)](https://yongjhih.github.io/dentalcad-pages/covpages/)
@@ -108,10 +108,13 @@ npm install
 # 2. Run unit & integration test suites with LCOV coverage
 npm run test:coverage
 
-# 3. Start local Vite development server
+# 3. Run automated headless Chrome WebGL E2E tests (Add / Move / Delete / Export)
+npm run test:e2e
+
+# 4. Start local Vite development server
 npm run dev
 
-# 4. Build static production bundle (outputs to dist/)
+# 5. Build static production bundle (outputs to dist/)
 npm run build
 ```
 
