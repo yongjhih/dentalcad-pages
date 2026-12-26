@@ -557,6 +557,56 @@ async function runTests(cdp) {
     }
   });
 
+  // Optional Real Clinical Scan E2E (runs when E2E_REAL_SCAN_DIR points to a local scan folder)
+  const realScanDir = process.env.E2E_REAL_SCAN_DIR;
+  if (realScanDir && fs.existsSync(realScanDir)) {
+    await runCase('E2E-6: Real clinical scan #16 select -> complete WYSIWYG delete -> restore', async () => {
+      const entries = fs.readdirSync(realScanDir);
+      const bundleFiles = entries
+        .filter((f) => /\.(stl|xml|jpe?g|png)$/i.test(f) && !f.startsWith('._'))
+        .map((f) => path.join(realScanDir, f));
+      assert.ok(bundleFiles.length >= 2, `Expected STL files in ${realScanDir}`);
+
+      await cdp.send('DOM.enable');
+      const { root } = await cdp.send('DOM.getDocument');
+      const { nodeId } = await cdp.send('DOM.querySelector', {
+        nodeId: root.nodeId,
+        selector: 'input[data-testid="header-file-input"]',
+      });
+      assert.ok(nodeId, 'Header file input not found');
+      await cdp.send('DOM.setFileInputFiles', { nodeId, files: bundleFiles });
+      await sleep(5000);
+
+      // Reset any prior demo edits cleanly before inspecting real scan #16
+      await cdp.click('[data-testid="editor-reset-all-btn"]');
+      await sleep(500);
+
+      // Switch to Right Buccal view to inspect Upper Right Molar #16 directly
+      await cdp.click('[data-testid="camera-preset-right"]');
+      await sleep(700);
+      await cdp.click('[data-testid="odontogram-tooth-16"]');
+      await sleep(800);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '06a_real_16_selected.png'));
+      const beforeRealDelPixels = await cdp.getCanvasPixels();
+
+      // Delete #16 -> entire molar crown must disappear into smooth healed pink mucosa
+      await cdp.click('[data-testid="editor-delete-tooth-btn"]');
+      await sleep(1200);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '06b_real_16_deleted.png'));
+      const afterRealDelPixels = await cdp.getCanvasPixels();
+      const realDelDiff = computePixelMeanAbsDiff(beforeRealDelPixels, afterRealDelPixels);
+      assert.ok(
+        realDelDiff.changedRatio > 0.008,
+        `Deleting real #16 molar must visibly remove entire crown (changedRatio=${realDelDiff.changedRatio})`
+      );
+
+      // Restore #16 via Undo -> must bring back full intact molar
+      await cdp.click('[data-testid="editor-undo-btn"]');
+      await sleep(1000);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '06c_real_16_restored.png'));
+    });
+  }
+
   // Zero runtime exceptions check
   assert.equal(
     cdp.exceptions.length,

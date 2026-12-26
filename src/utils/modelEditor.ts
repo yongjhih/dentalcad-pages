@@ -683,9 +683,29 @@ export function segmentArchGeometryTeeth(
     }
   }
 
-  const assignedTeeth: { fdi: number; x: number; y: number; z: number }[] = [];
+  const getMinInterToothSpacing = (
+    mA: ToothMorphologyType,
+    mB: ToothMorphologyType
+  ): number => {
+    const isMolarA = mA === 'molar1' || mA === 'molar2';
+    const isMolarB = mB === 'molar1' || mB === 'molar2';
+    if (isMolarA && isMolarB) return 8.2;
+    if (isMolarA || isMolarB) return 6.8;
+    const isIncA = mA === 'central' || mA === 'lateral';
+    const isIncB = mB === 'central' || mB === 'lateral';
+    if (!isUpper && isIncA && isIncB) return 4.0;
+    if (isIncA && isIncB) return 5.0;
+    return 5.5;
+  };
 
-  return seeds.map((seed) => {
+  // Process from midline outward (central incisors -> canines -> premolars -> molars)
+  // so missing posterior teeth never reach forward to steal anterior/premolar summits,
+  // and a single wide molar is never split across two adjacent FDI slots.
+  const orderedSeeds = [...seeds].sort((a, b) => Math.abs(a.sParam) - Math.abs(b.sParam));
+  const assignedTeeth: { fdi: number; morph: ToothMorphologyType; x: number; y: number; z: number }[] = [];
+  const resultMap = new Map<FdiToothNumber, SegmentedToothInfo>();
+
+  for (const seed of orderedSeeds) {
     const s = seed.sParam;
     const absS = Math.abs(s);
 
@@ -719,10 +739,11 @@ export function segmentArchGeometryTeeth(
 
     // Refine tooth centroid & occlusal height from actual coronal surface summits
     if (coronalCandidates.length >= 24) {
-      // Exclude vertices that have already been assigned to an earlier neighboring tooth summit
+      // Exclude vertices already claimed by a neighboring assigned tooth (morphology-aware spacing)
       const availableCoronal = coronalCandidates.filter((v) => {
         for (const a of assignedTeeth) {
-          if (Math.hypot(v.x - a.x, v.y - a.y) < 4.8) return false;
+          const minDist = getMinInterToothSpacing(seed.morphology, a.morph) * 0.82;
+          if (Math.hypot(v.x - a.x, v.y - a.y) < minDist) return false;
         }
         return true;
       });
@@ -773,16 +794,55 @@ export function segmentArchGeometryTeeth(
             sumW += w;
           }
 
-          const refinedX = sumW > 0 ? sumX / sumW : cx;
-          const refinedY = sumW > 0 ? sumY / sumW : cy;
+          const refinedX1 = sumW > 0 ? sumX / sumW : cx;
+          const refinedY1 = sumW > 0 ? sumY / sumW : cy;
+
+          // Step 2 (Molars only): Mean-shift re-centering onto the full occlusal table of wide 10-11mm molars
+          // so molars aren't anchored on their mesial/distal rim.
+          const isMolarSeed = seed.morphology === 'molar1' || seed.morphology === 'molar2';
+          let refinedX = refinedX1;
+          let refinedY = refinedY1;
+          if (isMolarSeed) {
+            const tableCoronal = availableCoronal.filter(
+              (v) => Math.hypot(v.x - refinedX1, v.y - refinedY1) <= 5.8
+            );
+            if (tableCoronal.length >= 6) {
+              let peakZ2 = isUpper ? Infinity : -Infinity;
+              for (const v of tableCoronal) {
+                if (isUpper ? v.z < peakZ2 : v.z > peakZ2) peakZ2 = v.z;
+              }
+              const cusp2 = tableCoronal.filter((v) =>
+                isUpper ? v.z <= peakZ2 + 2.2 : v.z >= peakZ2 - 2.2
+              );
+              if (cusp2.length >= 4) {
+                let sx2 = 0, sy2 = 0, sw2 = 0;
+                for (const v of cusp2) {
+                  const w2 = 1.0 - Math.abs(v.z - peakZ2) / 2.6;
+                  sx2 += v.x * w2;
+                  sy2 += v.y * w2;
+                  sw2 += w2;
+                }
+                if (sw2 > 0) {
+                  refinedX = sx2 / sw2;
+                  refinedY = sy2 / sw2;
+                  peakZ = peakZ2;
+                }
+              }
+            }
+          }
+
           const shift = Math.hypot(refinedX - cx, refinedY - cy);
+          const maxAllowedShift =
+            seed.morphology === 'molar1' || seed.morphology === 'molar2' ? 8.0 : 6.2;
           const isPeakHighEnough = isUpper ? peakZ <= meshMinZ + 4.0 : peakZ >= meshMaxZ - 4.0;
           const collidesWithAssigned = assignedTeeth.some(
-            (a) => Math.hypot(refinedX - a.x, refinedY - a.y) < 4.8
+            (a) =>
+              Math.hypot(refinedX - a.x, refinedY - a.y) <
+              getMinInterToothSpacing(seed.morphology, a.morph)
           );
 
           // Tooth summit confirmed within reasonable biological deviation and height
-          if (shift < 5.8 && isPeakHighEnough && !collidesWithAssigned) {
+          if (shift < maxAllowedShift && isPeakHighEnough && !collidesWithAssigned) {
             cx = refinedX;
             cy = refinedY;
             zOcclusal = Number(peakZ.toFixed(2));
@@ -793,7 +853,13 @@ export function segmentArchGeometryTeeth(
               presentInBaseline = false;
             } else {
               presentInBaseline = true;
-              assignedTeeth.push({ fdi: seed.fdi, x: cx, y: cy, z: zOcclusal });
+              assignedTeeth.push({
+                fdi: seed.fdi,
+                morph: seed.morphology,
+                x: cx,
+                y: cy,
+                z: zOcclusal,
+              });
             }
           } else {
             presentInBaseline = false;
@@ -843,7 +909,7 @@ export function segmentArchGeometryTeeth(
 
     const cz = Number(((zOcclusal + zCervical) * 0.5).toFixed(2));
 
-    return {
+    resultMap.set(seed.fdi, {
       fdi: seed.fdi,
       isUpper,
       morphology: seed.morphology,
@@ -859,8 +925,10 @@ export function segmentArchGeometryTeeth(
       zCervical,
       zOcclusal,
       presentInBaseline,
-    };
-  });
+    });
+  }
+
+  return seeds.map((seed) => resultMap.get(seed.fdi)!);
 }
 
 /**
@@ -1011,6 +1079,180 @@ function getOrBuildMeshAdjacency(
   return adj;
 }
 
+function srgbToLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+/**
+ * Discriminates true pink/coral gingival mucosa from warm yellow/amber tooth enamel.
+ * - Warm yellow/stained molar enamel has R > G >> B (large G - B, small R - G).
+ * - Pink/red gingival mucosa has R >> G and B ≈ G (large R - G, small/negative G - B).
+ */
+function isPinkGingivaColor(r: number, g: number, b: number): boolean {
+  const redOverGreen = r - g;
+  const yellowBias = g - b;
+  return r > 0.28 && redOverGreen > 0.16 && yellowBias < 0.07;
+}
+
+interface ToothCrownMaskResult {
+  triMask: Uint8Array;
+  selectedTris: number[];
+  boundaryMarginZ: number;
+  adj: MeshAdjacency;
+}
+
+/**
+ * Shared surface-manifold connected region growing for dense scanned arches.
+ * Guarantees 100% WYSIWYG parity between tooth selection (extractToothCrownGeometry)
+ * and tooth deletion/movement socket healing (createGingivaBaseGeometry).
+ */
+function computeToothCrownMask(
+  sourceGeom: THREE.BufferGeometry,
+  origPos: Float32Array,
+  tooth: SegmentedToothInfo,
+  options?: SegmentArchOptions
+): ToothCrownMaskResult {
+  const cacheKey = `${tooth.fdi}:${tooth.center.x}:${tooth.center.y}:${options?.pentaTextures ? 'tex' : 'notex'}`;
+  let maskCache = sourceGeom.userData.crownMaskCache as Map<string, ToothCrownMaskResult> | undefined;
+  if (!maskCache) {
+    maskCache = new Map();
+    sourceGeom.userData.crownMaskCache = maskCache;
+  }
+  const cached = maskCache.get(cacheKey);
+  if (cached) return cached;
+
+  const adj = getOrBuildMeshAdjacency(sourceGeom, origPos);
+  const triCount = adj.triCount;
+  const cx = tooth.center.x;
+  const cy = tooth.center.y;
+  const isUpper = tooth.isUpper;
+  const rx = Math.max(3.0, tooth.radiusXY.rx * 1.08);
+  const ry = Math.max(3.0, tooth.radiusXY.ry * 1.08);
+  const origColAttr =
+    sourceGeom.userData.hadOrigEditCol && sourceGeom.userData.origEditCol
+      ? null
+      : (sourceGeom.getAttribute('color') as THREE.BufferAttribute | undefined);
+  const origColArr = sourceGeom.userData.origEditCol as Float32Array | undefined;
+
+  // 1. Locate start seed triangle closest to the tooth occlusal summit
+  const seed = { x: cx, y: cy, z: tooth.zOcclusal };
+  let startTri = 0;
+  let minSeedDist = Infinity;
+  for (let t = 0; t < triCount; t++) {
+    const i0 = t * 9;
+    const mx = (origPos[i0] + origPos[i0 + 3] + origPos[i0 + 6]) / 3;
+    const my = (origPos[i0 + 1] + origPos[i0 + 4] + origPos[i0 + 7]) / 3;
+    const mz = (origPos[i0 + 2] + origPos[i0 + 5] + origPos[i0 + 8]) / 3;
+    const d = Math.hypot(mx - seed.x, my - seed.y, (mz - seed.z) * 1.5);
+    if (d < minSeedDist) {
+      minSeedDist = d;
+      startTri = t;
+    }
+  }
+
+  const maxRadiusXY = Math.max(
+    tooth.morphology === 'molar1' || tooth.morphology === 'molar2'
+      ? 9.0
+      : tooth.morphology === 'premolar'
+      ? 7.0
+      : 6.4,
+    Math.max(rx, ry) * 1.45
+  );
+  const clinicalCrownH = Math.abs(tooth.zCervical - tooth.zOcclusal);
+  const maxDepthZ = Math.max(clinicalCrownH + 1.8, 8.4);
+
+  const visited = new Uint8Array(triCount);
+  const triMask = new Uint8Array(triCount);
+  const selectedTris: number[] = [];
+  const boundaryZs: number[] = [];
+  const queue: number[] = [startTri];
+  visited[startTri] = 1;
+
+  while (queue.length > 0) {
+    const cur = queue.pop()!;
+    selectedTris.push(cur);
+    triMask[cur] = 1;
+
+    for (const n of adj.triAdj[cur]) {
+      if (visited[n]) continue;
+      visited[n] = 1;
+
+      const i0 = n * 9;
+      const v0x = origPos[i0], v0y = origPos[i0 + 1], v0z = origPos[i0 + 2];
+      const v1x = origPos[i0 + 3], v1y = origPos[i0 + 4], v1z = origPos[i0 + 5];
+      const v2x = origPos[i0 + 6], v2y = origPos[i0 + 7], v2z = origPos[i0 + 8];
+
+      const mx = (v0x + v1x + v2x) / 3;
+      const my = (v0y + v1y + v2y) / 3;
+      const mz = (v0z + v1z + v2z) / 3;
+
+      const distXY = Math.hypot(mx - cx, my - cy);
+      if (distXY > maxRadiusXY) {
+        boundaryZs.push(mz);
+        continue;
+      }
+
+      const depthZ = isUpper ? mz - tooth.zOcclusal : tooth.zOcclusal - mz;
+      if (depthZ > maxDepthZ) {
+        boundaryZs.push(mz);
+        continue;
+      }
+
+      if (depthZ > 0.62 * clinicalCrownH) {
+        const abx = v1x - v0x, aby = v1y - v0y, abz = v1z - v0z;
+        const acx = v2x - v0x, acy = v2y - v0y, acz = v2z - v0z;
+        const nX = aby * acz - abz * acy;
+        const nY = abz * acx - abx * acz;
+        const nZ = abx * acy - aby * acx;
+        const nLen = Math.hypot(nX, nY, nZ) || 1.0;
+        const triNorm = { x: nX / nLen, y: nY / nLen, z: nZ / nLen };
+
+        let isGingiva = false;
+        if (origColArr && origColArr.length >= (n * 3 + 1) * 3) {
+          const base = n * 9;
+          isGingiva = isPinkGingivaColor(origColArr[base], origColArr[base + 1], origColArr[base + 2]);
+        } else if (origColAttr && origColAttr.array.length >= 3) {
+          const vIdx = n * 3;
+          isGingiva = isPinkGingivaColor(origColAttr.getX(vIdx), origColAttr.getY(vIdx), origColAttr.getZ(vIdx));
+        } else if (options?.pentaTextures) {
+          const sampled = samplePentaTextureColor(
+            options.pentaTextures,
+            { x: mx, y: my, z: mz },
+            isUpper,
+            options.archBox || undefined,
+            options.combinedBox || undefined,
+            triNorm
+          );
+          if (sampled) {
+            isGingiva = isPinkGingivaColor(sampled[0], sampled[1], sampled[2]);
+          }
+        }
+
+        if (isGingiva) {
+          boundaryZs.push(mz);
+          continue;
+        }
+      }
+
+      queue.push(n);
+    }
+  }
+
+  // Measure actual gingival margin height directly from the crown's perimeter triangles
+  let boundaryMarginZ = tooth.zCervical;
+  if (boundaryZs.length >= 10) {
+    boundaryZs.sort((a, b) => a - b);
+    const pctIdx = isUpper
+      ? Math.min(boundaryZs.length - 1, Math.floor(boundaryZs.length * 0.65))
+      : Math.max(0, Math.floor(boundaryZs.length * 0.35));
+    boundaryMarginZ = boundaryZs[pctIdx];
+  }
+
+  const res: ToothCrownMaskResult = { triMask, selectedTris, boundaryMarginZ, adj };
+  maskCache.set(cacheKey, res);
+  return res;
+}
+
 /**
  * Extracts a discrete, independent 3D Tooth Object crown BufferGeometry
  * from a source dental arch BufferGeometry for a specific segmented tooth.
@@ -1057,107 +1299,9 @@ export function extractToothCrownGeometry(
   const triColors: number[] = [];
 
   // For realistic dense scanned dental arches (triangles >= 1000):
-  // Perform surface manifold connected region growing from the tooth's coronal summit!
-  // This guarantees an anatomically intact, contiguous 3D tooth crown object with a natural
-  // scalloped CEJ / free gingival margin, eliminating flat cylindrical cuts or floating fragments.
+  // Use the shared surface-manifold crown mask so selection and deletion are 100% WYSIWYG!
   if (origPos.length >= 9000 && !index) {
-    const adj = getOrBuildMeshAdjacency(sourceGeom, origPos);
-    const triCount = adj.triCount;
-
-    // 1. Locate start seed triangle at or closest to the tooth summit
-    const seed = { x: cx, y: cy, z: tooth.zOcclusal };
-    let startTri = 0;
-    let minSeedDist = Infinity;
-    for (let t = 0; t < triCount; t++) {
-      const i0 = t * 9;
-      const mx = (origPos[i0] + origPos[i0 + 3] + origPos[i0 + 6]) / 3;
-      const my = (origPos[i0 + 1] + origPos[i0 + 4] + origPos[i0 + 7]) / 3;
-      const mz = (origPos[i0 + 2] + origPos[i0 + 5] + origPos[i0 + 8]) / 3;
-      const d = Math.hypot(mx - seed.x, my - seed.y, (mz - seed.z) * 1.5);
-      if (d < minSeedDist) {
-        minSeedDist = d;
-        startTri = t;
-      }
-    }
-
-    const maxRadiusXY = Math.max(
-      tooth.morphology === 'molar1' || tooth.morphology === 'molar2' ? 8.2 : tooth.morphology === 'premolar' ? 6.8 : 6.2,
-      Math.max(rx, ry) * 1.35
-    );
-    const clinicalCrownH = Math.abs(tooth.zCervical - tooth.zOcclusal);
-    const maxDepthZ = Math.max(clinicalCrownH + 1.2, 7.5);
-
-    const visited = new Uint8Array(triCount);
-    const selectedTris: number[] = [];
-    const queue: number[] = [startTri];
-    visited[startTri] = 1;
-
-    while (queue.length > 0) {
-      const cur = queue.pop()!;
-      selectedTris.push(cur);
-
-      for (const n of adj.triAdj[cur]) {
-        if (visited[n]) continue;
-        visited[n] = 1;
-
-        const i0 = n * 9;
-        const v0x = origPos[i0], v0y = origPos[i0 + 1], v0z = origPos[i0 + 2];
-        const v1x = origPos[i0 + 3], v1y = origPos[i0 + 4], v1z = origPos[i0 + 5];
-        const v2x = origPos[i0 + 6], v2y = origPos[i0 + 7], v2z = origPos[i0 + 8];
-
-        const mx = (v0x + v1x + v2x) / 3;
-        const my = (v0y + v1y + v2y) / 3;
-        const mz = (v0z + v1z + v2z) / 3;
-
-        // Bounding limits: anatomical radius in XY
-        const distXY = Math.hypot(mx - cx, my - cy);
-        if (distXY > maxRadiusXY) continue;
-
-        // Depth in Z from tooth occlusal peak
-        const depthZ = isUpper ? mz - tooth.zOcclusal : tooth.zOcclusal - mz;
-        if (depthZ > maxDepthZ) continue;
-
-        // Optical gingival tissue stopping condition:
-        // As surface expands from occlusal summit down into the cervical region (depthZ > 0.45 * clinicalCrownH),
-        // stop if texture/color samples pink gingival mucosa!
-        if (depthZ > 0.45 * clinicalCrownH) {
-          const abx = v1x - v0x, aby = v1y - v0y, abz = v1z - v0z;
-          const acx = v2x - v0x, acy = v2y - v0y, acz = v2z - v0z;
-          let nX = aby * acz - abz * acy;
-          let nY = abz * acx - abx * acz;
-          let nZ = abx * acy - aby * acx;
-          const nLen = Math.hypot(nX, nY, nZ) || 1.0;
-          const triNorm = { x: nX / nLen, y: nY / nLen, z: nZ / nLen };
-
-          let isGingiva = false;
-          if (origColAttr && origColAttr.array.length >= 3) {
-            const vIdx = n * 3;
-            const r = origColAttr.getX(vIdx), g = origColAttr.getY(vIdx), b = origColAttr.getZ(vIdx);
-            const pEnamel = computeEnamelProbability(r, g, b);
-            if (pEnamel < 0.22 && (r - (g + b) * 0.5) > 0.12) isGingiva = true;
-          } else if (options?.pentaTextures) {
-            const sampled = samplePentaTextureColor(
-              options.pentaTextures,
-              { x: mx, y: my, z: mz },
-              isUpper,
-              options.archBox || undefined,
-              options.combinedBox || undefined,
-              triNorm
-            );
-            if (sampled) {
-              const pEnamel = computeEnamelProbability(sampled[0], sampled[1], sampled[2]);
-              if (pEnamel < 0.22 && (sampled[0] - (sampled[1] + sampled[2]) * 0.5) > 0.12) {
-                isGingiva = true;
-              }
-            }
-          }
-
-          if (isGingiva) continue;
-        }
-
-        queue.push(n);
-      }
-    }
+    const { selectedTris } = computeToothCrownMask(sourceGeom, origPos, tooth, options);
 
     if (selectedTris.length >= 40) {
       for (const t of selectedTris) {
@@ -1481,44 +1625,19 @@ export function createGingivaBaseGeometry(
     const targetTeeth = archTeeth.filter((t) => recessedFdis.has(t.fdi));
     const intactTeeth = archTeeth.filter((t) => !recessedFdis.has(t.fdi) && !placedFdiSet.has(t.fdi));
 
-    for (let i = 0; i < count; i++) {
-      const idx = i * 3;
-      const x = origPos[idx];
-      const y = origPos[idx + 1];
-      let z = origPos[idx + 2];
+    // For dense real clinical scans (non-indexed, >= 3000 triangles):
+    // Build a 100% WYSIWYG per-vertex recess weight & healed alveolar margin map directly from
+    // each target tooth's exact manifold crown mask (matching purple selection 1:1!).
+    const isDenseRealScan = origPos.length >= 9000 && !sourceGeom.getIndex();
+    let manifoldWeight: Float32Array | null = null;
+    let manifoldTargetZ: Float32Array | null = null;
 
-      // A. Intact native teeth protection: Protect intact tooth crown enamel while allowing embrasure soft-tissue blending
-      let isInsideIntactTooth = false;
-      for (const it of intactTeeth) {
-        const rad = (it.angleDeg * Math.PI) / 180;
-        const dx = x - it.center.x;
-        const dy = y - it.center.y;
-        const cosA = Math.cos(rad);
-        const sinA = Math.sin(rad);
-        const u = (dx * cosA + dy * sinA) / it.radiusXY.rx;
-        const v = (-dx * sinA + dy * cosA) / it.radiusXY.ry;
-        if (u * u + v * v <= 0.98) {
-          isInsideIntactTooth = true;
-          break;
-        }
-      }
-      if (isInsideIntactTooth) {
-        pos[idx + 2] = z;
-        continue;
-      }
-
-      // B. Smooth continuous alveolar ridge saddle for truly empty deleted or displaced native teeth
-      let maxRecessWeight = 0;
-      let targetRidgeZ = z;
+    if (isDenseRealScan && targetTeeth.length > 0) {
+      manifoldWeight = new Float32Array(count);
+      manifoldTargetZ = new Float32Array(count);
 
       for (const t of targetTeeth) {
-        const rad = (t.angleDeg * Math.PI) / 180;
-        const cosA = Math.cos(rad);
-        const sinA = Math.sin(rad);
-        const dx = x - t.center.x;
-        const dy = y - t.center.y;
-        const u = (dx * cosA + dy * sinA) / t.radiusXY.rx;
-        const v = (-dx * sinA + dy * cosA) / t.radiusXY.ry;
+        if (!t.presentInBaseline) continue;
         const edit = nativeEdits?.[t.fdi];
         const isDeleted = Boolean(edit?.deleted);
         const moveDist = edit ? Math.hypot(edit.offsetMm.x, edit.offsetMm.y, edit.offsetMm.z) : 0;
@@ -1530,78 +1649,215 @@ export function createGingivaBaseGeometry(
             ? 1.0
             : transformMag < 0.04
             ? 0.0
-            : Math.min(1.0, Math.max(0.65, transformMag));
-        const dist2 = u * u + v * v;
-        if (dist2 <= 1.25) {
-          const dist = Math.sqrt(dist2);
-          // Recess tooth crown envelope (dist <= 0.85), then smooth organic fade to dist = 1.05
-          // Buccal and lingual cortical walls (dist > 1.05) are strictly preserved!
-          const weight = (1.0 - smoothstep(0.80, 1.08, dist)) * moveScale;
-          if (weight > maxRecessWeight) {
-            maxRecessWeight = weight;
-            // Anatomical alveolar ridge saddle (鞍狀牙脊): rounded convex dome across the crest, NOT flat or hollow!
-            // Crest height bridges flush with the tooth's cervical margin line (t.zCervical)
-            const zCrest = t.zCervical - (isUpper ? 0.8 : -0.8);
-            const domeSag = (isUpper ? 0.35 : -0.35) * Math.min(1.0, u * u * 0.45 + v * v * 0.25);
-            targetRidgeZ = zCrest + domeSag;
-          }
-        }
-      }
+            : Math.min(1.0, Math.max(0.75, transformMag));
+        if (moveScale <= 0.01) continue;
 
-      if (maxRecessWeight > 0.01) {
-        const origZ = origPos[idx + 2];
-        let effectiveRecessWeight = maxRecessWeight;
+        const { triMask, selectedTris, boundaryMarginZ, adj } = computeToothCrownMask(
+          sourceGeom,
+          origPos,
+          t,
+          options
+        );
+        if (selectedTris.length < 20) continue;
 
-        // Texture-guided socket healing:
-        // When photo textures or vertex colors are available, vertices that are already red gingiva
-        // (vertEnamelProb < 0.20) are natural gingiva and MUST NOT be recessed.
-        // Only white enamel crown vertices protruding beyond the healed ridge are recessed.
-        if ((origColAttr && origColAttr.array.length === count * 3) || options?.pentaTextures) {
-          let vertEnamelProb = 0.85;
-          if (origColAttr && origColAttr.array.length === count * 3) {
-            vertEnamelProb = computeEnamelProbability(col[idx], col[idx + 1], col[idx + 2]);
-          } else if (options?.pentaTextures) {
-            const sampled = samplePentaTextureColor(
-              options.pentaTextures,
-              { x, y, z: origZ },
-              isUpper,
-              options.archBox || undefined,
-              options.combinedBox || undefined
-            );
-            if (sampled) {
-              vertEnamelProb = computeEnamelProbability(sampled[0], sampled[1], sampled[2]);
+        // Core crown triangles get full 1.0 * moveScale; 1-ring & 2-ring collar outside boundary
+        // fade smoothly (0.65 -> 0.30) for an organic, cliff-free healed mucosal saddle.
+        const ring1: number[] = [];
+        const ring2: number[] = [];
+        const seenRing = new Uint8Array(adj.triCount);
+
+        for (const tri of selectedTris) {
+          seenRing[tri] = 1;
+          for (const nb of adj.triAdj[tri]) {
+            if (!triMask[nb] && !seenRing[nb]) {
+              seenRing[nb] = 2;
+              ring1.push(nb);
             }
           }
-          effectiveRecessWeight = maxRecessWeight * Math.max(0.12, vertEnamelProb);
+        }
+        for (const tri of ring1) {
+          for (const nb of adj.triAdj[tri]) {
+            if (!triMask[nb] && !seenRing[nb]) {
+              seenRing[nb] = 3;
+              ring2.push(nb);
+            }
+          }
         }
 
-        // ONLY recess vertices that PROTRUDE CORONALLY beyond the healed alveolar ridge!
-        // Buccal and lingual gingival walls below the crest line MUST NEVER be depressed or hollowed out!
-        const protrusion = isUpper ? targetRidgeZ - origZ : origZ - targetRidgeZ;
+        const zCrestBase = boundaryMarginZ + (isUpper ? 0.35 : -0.35);
+        const applyTriWeight = (tri: number, wFactor: number) => {
+          const w = wFactor * moveScale;
+          const vBase = tri * 3;
+          for (let k = 0; k < 3; k++) {
+            const vIdx = vBase + k;
+            if (w > manifoldWeight![vIdx]) {
+              const vx = origPos[vIdx * 3];
+              const vy = origPos[vIdx * 3 + 1];
+              const rNorm = Math.min(
+                1.0,
+                Math.hypot(vx - t.center.x, vy - t.center.y) / Math.max(4.5, Math.max(t.radiusXY.rx, t.radiusXY.ry))
+              );
+              const domeSag = (isUpper ? 0.45 : -0.45) * (rNorm * rNorm);
+              manifoldWeight![vIdx] = w;
+              manifoldTargetZ![vIdx] = zCrestBase + domeSag;
+            }
+          }
+        };
+
+        for (const tri of selectedTris) applyTriWeight(tri, 1.0);
+        for (const tri of ring1) applyTriWeight(tri, 0.65);
+        for (const tri of ring2) applyTriWeight(tri, 0.30);
+      }
+    }
+
+    const useTexFallback = Boolean(options?.pentaTextures && !sourceGeom.userData.hadOrigEditCol);
+
+    for (let i = 0; i < count; i++) {
+      const idx = i * 3;
+      const x = origPos[idx];
+      const y = origPos[idx + 1];
+      let z = origPos[idx + 2];
+
+      // 1. WYSIWYG Manifold Crown Recession (Real dense clinical scans):
+      // Directly recesses 100% of the exact selected crown mask without being blocked by neighbor ellipses
+      // or damped by stained molar enamel colors!
+      if (manifoldWeight && manifoldTargetZ && manifoldWeight[i] > 0.01) {
+        const w = manifoldWeight[i];
+        const targetZ = manifoldTargetZ[i];
+        const protrusion = isUpper ? targetZ - z : z - targetZ;
         if (protrusion > 0) {
-          z = z + (isUpper ? protrusion : -protrusion) * effectiveRecessWeight * 0.96;
-
-          // Oral mucosal coral pink color for healed/exposed alveolar ridge
-          const mucosalR = 0.933;
-          const mucosalG = 0.450;
-          const mucosalB = 0.540;
-          col[idx] = col[idx] * (1 - effectiveRecessWeight) + mucosalR * effectiveRecessWeight;
-          col[idx + 1] = col[idx + 1] * (1 - effectiveRecessWeight) + mucosalG * effectiveRecessWeight;
-          col[idx + 2] = col[idx + 2] * (1 - effectiveRecessWeight) + mucosalB * effectiveRecessWeight;
+          z = z + (isUpper ? protrusion : -protrusion) * w;
         }
-      } else if (options?.pentaTextures && !origColAttr) {
-        // Project clinical photo colors onto non-recessed gingival tissue when vertex colors are absent
+        // Blend cleanly to natural healed oral mucosa coral-pink (in linear RGB for Three.js r152+)
+        const mucosalR = srgbToLinear(0.76);
+        const mucosalG = srgbToLinear(0.42);
+        const mucosalB = srgbToLinear(0.47);
+        if (useTexFallback && options?.pentaTextures) {
+          const sampled = samplePentaTextureColor(
+            options.pentaTextures,
+            { x, y, z: origPos[idx + 2] },
+            isUpper,
+            options.archBox || undefined,
+            options.combinedBox || undefined
+          );
+          if (sampled) {
+            col[idx] = srgbToLinear(sampled[0]) * (1 - w) + mucosalR * w;
+            col[idx + 1] = srgbToLinear(sampled[1]) * (1 - w) + mucosalG * w;
+            col[idx + 2] = srgbToLinear(sampled[2]) * (1 - w) + mucosalB * w;
+          } else {
+            col[idx] = mucosalR;
+            col[idx + 1] = mucosalG;
+            col[idx + 2] = mucosalB;
+          }
+        } else {
+          col[idx] = col[idx] * (1 - w) + mucosalR * w;
+          col[idx + 1] = col[idx + 1] * (1 - w) + mucosalG * w;
+          col[idx + 2] = col[idx + 2] * (1 - w) + mucosalB * w;
+        }
+        pos[idx + 2] = z;
+        if (archPlaced.length === 0) continue;
+      } else if (!isDenseRealScan) {
+        // 2. Procedural / indexed arch fallback: ellipse-based intact protection & socket healing
+        let isInsideIntactTooth = false;
+        for (const it of intactTeeth) {
+          const rad = (it.angleDeg * Math.PI) / 180;
+          const dx = x - it.center.x;
+          const dy = y - it.center.y;
+          const cosA = Math.cos(rad);
+          const sinA = Math.sin(rad);
+          const u = (dx * cosA + dy * sinA) / it.radiusXY.rx;
+          const v = (-dx * sinA + dy * cosA) / it.radiusXY.ry;
+          if (u * u + v * v <= 0.98) {
+            isInsideIntactTooth = true;
+            break;
+          }
+        }
+        if (isInsideIntactTooth) {
+          pos[idx + 2] = z;
+          continue;
+        }
+
+        let maxRecessWeight = 0;
+        let targetRidgeZ = z;
+
+        for (const t of targetTeeth) {
+          const rad = (t.angleDeg * Math.PI) / 180;
+          const cosA = Math.cos(rad);
+          const sinA = Math.sin(rad);
+          const dx = x - t.center.x;
+          const dy = y - t.center.y;
+          const u = (dx * cosA + dy * sinA) / t.radiusXY.rx;
+          const v = (-dx * sinA + dy * cosA) / t.radiusXY.ry;
+          const edit = nativeEdits?.[t.fdi];
+          const isDeleted = Boolean(edit?.deleted);
+          const moveDist = edit ? Math.hypot(edit.offsetMm.x, edit.offsetMm.y, edit.offsetMm.z) : 0;
+          const rotFactor = edit ? Math.abs(edit.rotationDeg) / 8.0 : 0;
+          const scaleFactor = edit ? Math.abs((edit.scale || 1.0) - 1.0) / 0.08 : 0;
+          const transformMag = Math.max(moveDist / 1.2, rotFactor, scaleFactor);
+          const moveScale =
+            isDeleted || forceAllRecessed
+              ? 1.0
+              : transformMag < 0.04
+              ? 0.0
+              : Math.min(1.0, Math.max(0.65, transformMag));
+          const dist2 = u * u + v * v;
+          if (dist2 <= 1.25) {
+            const dist = Math.sqrt(dist2);
+            const weight = (1.0 - smoothstep(0.80, 1.08, dist)) * moveScale;
+            if (weight > maxRecessWeight) {
+              maxRecessWeight = weight;
+              const zCrest = t.zCervical - (isUpper ? 0.8 : -0.8);
+              const domeSag = (isUpper ? 0.35 : -0.35) * Math.min(1.0, u * u * 0.45 + v * v * 0.25);
+              targetRidgeZ = zCrest + domeSag;
+            }
+          }
+        }
+
+        if (maxRecessWeight > 0.01) {
+          const origZ = origPos[idx + 2];
+          let effectiveRecessWeight = maxRecessWeight;
+
+          if (origColAttr && origColAttr.array.length === count * 3) {
+            const vertEnamelProb = computeEnamelProbability(col[idx], col[idx + 1], col[idx + 2]);
+            effectiveRecessWeight = maxRecessWeight * Math.max(0.25, vertEnamelProb);
+          }
+
+          const protrusion = isUpper ? targetRidgeZ - origZ : origZ - targetRidgeZ;
+          if (protrusion > 0) {
+            z = z + (isUpper ? protrusion : -protrusion) * effectiveRecessWeight * 0.96;
+
+            const mucosalR = 0.933;
+            const mucosalG = 0.450;
+            const mucosalB = 0.540;
+            col[idx] = col[idx] * (1 - effectiveRecessWeight) + mucosalR * effectiveRecessWeight;
+            col[idx + 1] = col[idx + 1] * (1 - effectiveRecessWeight) + mucosalG * effectiveRecessWeight;
+            col[idx + 2] = col[idx + 2] * (1 - effectiveRecessWeight) + mucosalB * effectiveRecessWeight;
+          }
+        }
+      } else if (useTexFallback && options?.pentaTextures) {
+        const triIdx = Math.floor(i / 3);
+        const tBase = triIdx * 9;
+        const v0x = origPos[tBase], v0y = origPos[tBase + 1], v0z = origPos[tBase + 2];
+        const v1x = origPos[tBase + 3], v1y = origPos[tBase + 4], v1z = origPos[tBase + 5];
+        const v2x = origPos[tBase + 6], v2y = origPos[tBase + 7], v2z = origPos[tBase + 8];
+        const abx = v1x - v0x, aby = v1y - v0y, abz = v1z - v0z;
+        const acx = v2x - v0x, acy = v2y - v0y, acz = v2z - v0z;
+        const nX = aby * acz - abz * acy;
+        const nY = abz * acx - abx * acz;
+        const nZ = abx * acy - aby * acx;
+        const nLen = Math.hypot(nX, nY, nZ) || 1.0;
         const sampled = samplePentaTextureColor(
           options.pentaTextures,
           { x, y, z },
           isUpper,
           options.archBox || undefined,
-          options.combinedBox || undefined
+          options.combinedBox || undefined,
+          { x: nX / nLen, y: nY / nLen, z: nZ / nLen }
         );
         if (sampled) {
-          col[idx] = sampled[0];
-          col[idx + 1] = sampled[1];
-          col[idx + 2] = sampled[2];
+          col[idx] = srgbToLinear(sampled[0]);
+          col[idx + 1] = srgbToLinear(sampled[1]);
+          col[idx + 2] = srgbToLinear(sampled[2]);
         }
       }
 

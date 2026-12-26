@@ -274,8 +274,8 @@ export function useModelEditorEffect({
             side: THREE.DoubleSide,
             wireframe: settings.wireframeOverlay || settings.shadingMode === 'wireframe',
             polygonOffset: true,
-            polygonOffsetFactor: -2,
-            polygonOffsetUnits: -4,
+            polygonOffsetFactor: -4,
+            polygonOffsetUnits: -8,
           });
           mat.clippingPlanes = clippingPlanes;
 

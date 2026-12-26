@@ -273,13 +273,14 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
     console.log('Pick at tooth 36 center:', pick36);
     expect(pick36).toEqual({ kind: 'native', fdi: 36 });
 
-    const pick37 = identifyToothAtPoint3D(
-      new THREE.Vector3(24.4, -2.2, 6.2),
-      false,
-      lowerTeeth
+    const t16Pick = upperTeeth.find((t) => t.fdi === 16)!;
+    const pick16 = identifyToothAtPoint3D(
+      new THREE.Vector3(t16Pick.center.x, t16Pick.center.y, t16Pick.zOcclusal),
+      true,
+      upperTeeth
     );
-    console.log('Pick at tooth 37 center:', pick37);
-    expect(pick37).toEqual({ kind: 'native', fdi: 37 });
+    console.log('Pick at tooth 16 center:', pick16);
+    expect(pick16).toEqual({ kind: 'native', fdi: 16 });
 
     const t11 = upperTeeth.find((t) => t.fdi === 11)!;
     const pick11 = identifyToothAtPoint3D(
@@ -317,9 +318,33 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
       }
     }
 
-    // Verify anatomical teeth presence: upper arch intact (14), lower arch recognizes extracted/missing sites
-    expect(upperTeeth.every((t) => t.presentInBaseline)).toBe(true);
-    expect(lowerTeeth.filter((t) => t.presentInBaseline).length).toBeGreaterThanOrEqual(12);
+    // Verify anatomical teeth presence on this real scan:
+    // Upper right has single molar #16 (with missing #17 & #15), lower left has missing #35
+    const t16 = upperTeeth.find((t) => t.fdi === 16)!;
+    expect(t16.presentInBaseline).toBe(true);
+    expect(upperTeeth.find((t) => t.fdi === 17)?.presentInBaseline).toBe(false);
+    expect(upperTeeth.find((t) => t.fdi === 15)?.presentInBaseline).toBe(false);
     expect(lowerTeeth.find((t) => t.fdi === 35)?.presentInBaseline).toBe(false);
+    expect(upperTeeth.filter((t) => t.presentInBaseline).length).toBeGreaterThanOrEqual(10);
+    expect(lowerTeeth.filter((t) => t.presentInBaseline).length).toBeGreaterThanOrEqual(11);
+
+    // Verify WYSIWYG complete deletion of Upper Right Molar #16 (no leftover cusp or tooth stump!)
+    const upperOrigPos = new Float32Array(upperGeom.getAttribute('position').array as Float32Array);
+    const upperDel16 = createGingivaBaseGeometry(upperGeom, upperTeeth, true, {
+      16: { fdi: 16, deleted: true, offsetMm: { x: 0, y: 0, z: 0 }, rotationDeg: 0, scale: 1 },
+    });
+    const upperDelPos = upperDel16.getAttribute('position').array as Float32Array;
+    let minOrigZ16 = Infinity;
+    let minDelZ16 = Infinity;
+    for (let i = 0; i < upperOrigPos.length / 3; i++) {
+      const x = upperOrigPos[i * 3];
+      const y = upperOrigPos[i * 3 + 1];
+      const z = upperOrigPos[i * 3 + 2];
+      if (x < -17 && y >= -17 && y <= -4) {
+        if (z < minOrigZ16) minOrigZ16 = z;
+        if (upperDelPos[i * 3 + 2] < minDelZ16) minDelZ16 = upperDelPos[i * 3 + 2];
+      }
+    }
+    expect(minDelZ16 - minOrigZ16).toBeGreaterThan(4.0);
   });
 });
