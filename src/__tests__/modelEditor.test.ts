@@ -816,4 +816,46 @@ describe('3D Dental Model & Tooth Editor Engine (modelEditor.ts)', () => {
     const pick25 = identifyToothAtPoint3D(tooth25.center, true, upperTeeth, [placedAt25], {});
     expect(pick25).toEqual({ kind: 'placed', placedId: 'placed-25' });
   });
+
+  it('sculpts a plump convex predicted gingival mucosa cap over deleted teeth (ridge crest more coronal than rim)', () => {
+    const upperGeom = createProceduralDentalArchGeometry(true);
+    const upperTeeth = segmentArchGeometryTeeth(upperGeom, true);
+    const tooth25 = upperTeeth.find((t) => t.fdi === 25)!;
+
+    const gingivaDel = createGingivaBaseGeometry(upperGeom, upperTeeth, true, {
+      25: { fdi: 25, deleted: true, offsetMm: { x: 0, y: 0, z: 0 }, rotationDeg: 0, scale: 1 },
+    });
+    const pos = gingivaDel.getAttribute('position').array as Float32Array;
+    const col = gingivaDel.getAttribute('color').array as Float32Array;
+
+    let crestSumZ = 0, crestCount = 0;
+    let rimSumZ = 0, rimCount = 0;
+    let crestSumR = 0, crestSumG = 0;
+
+    for (let i = 0; i < pos.length / 3; i++) {
+      const dx = pos[i * 3] - tooth25.center.x;
+      const dy = pos[i * 3 + 1] - tooth25.center.y;
+      const r = Math.hypot(dx, dy);
+      const z = pos[i * 3 + 2];
+      expect(Number.isFinite(z)).toBe(true);
+      if (r < 1.8) {
+        crestSumZ += z;
+        crestSumR += col[i * 3];
+        crestSumG += col[i * 3 + 1];
+        crestCount++;
+      } else if (r >= 2.8 && r <= 3.8 && z > tooth25.zOcclusal + 2.0) {
+        rimSumZ += z;
+        rimCount++;
+      }
+    }
+
+    expect(crestCount).toBeGreaterThan(5);
+    expect(rimCount).toBeGreaterThan(5);
+    const meanCrestZ = crestSumZ / crestCount;
+    const meanRimZ = rimSumZ / rimCount;
+    // On upper arch, lower Z is more coronal -> plump convex mucosal ridge crest must sit coronally to the gingival rim
+    expect(meanCrestZ).toBeLessThan(meanRimZ);
+    // Healed crest carries healthy pink mucosal coloration (R > G)
+    expect(crestSumR / crestCount).toBeGreaterThan(crestSumG / crestCount + 0.15);
+  });
 });

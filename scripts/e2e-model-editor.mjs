@@ -605,6 +605,131 @@ async function runTests(cdp) {
       await sleep(1000);
       await cdp.saveDebugScreenshot(path.join(debugDir || '', '06c_real_16_restored.png'));
     });
+
+    await runCase('E2E-7: Real clinical scan exhaustive per-tooth select -> predicted gingival cap delete -> restore (ALL present teeth)', async () => {
+      // Clear any lingering selection from E2E-6
+      await cdp.click('[data-testid="editor-reset-all-btn"]');
+      await sleep(400);
+
+      // Discover every baseline-present tooth directly from the live segmented odontogram
+      const presentFdis = await cdp.evalJs(`Array.from(document.querySelectorAll('[data-testid^="odontogram-tooth-"][data-present="true"]'))
+        .map((el) => Number(el.getAttribute('data-testid').replace('odontogram-tooth-', '')))
+        .filter((n) => Number.isFinite(n))`);
+      assert.ok(
+        presentFdis.length >= 20,
+        `Expected >= 20 present teeth on real clinical scan, got ${presentFdis.length}: ${presentFdis.join(',')}`
+      );
+
+      const upperFdis = presentFdis.filter((f) => f < 30);
+      const lowerFdis = presentFdis.filter((f) => f >= 30);
+
+      // Helper to verify select -> delete -> restore on every tooth of an arch in unobstructed occlusal view
+      const verifyArchTeeth = async (fdis, presetId, screenshotTargets) => {
+        await cdp.click(`[data-testid="camera-preset-${presetId}"]`);
+        await sleep(600);
+
+        // Capture unselected baseline for each tooth after clearing selection via Reset All
+        for (const fdi of fdis) {
+          await cdp.click(`[data-testid="odontogram-tooth-${fdi}"]`);
+          await sleep(450);
+
+          const bannerText = await cdp.evalJs(
+            `document.querySelector('[data-testid="viewport-editor-banner"]')?.textContent || ''`
+          );
+          assert.ok(
+            bannerText.includes(`#${fdi}`),
+            `Selecting tooth #${fdi} must display #${fdi} in viewport banner (got "${bannerText}")`
+          );
+
+          const beforeDelPixels = await cdp.getCanvasPixels();
+          if (screenshotTargets.has(fdi)) {
+            await cdp.saveDebugScreenshot(
+              path.join(debugDir || '', `07_${presetId}_${fdi}_selected.png`)
+            );
+          }
+
+          await cdp.click('[data-testid="editor-delete-tooth-btn"]');
+          await sleep(650);
+
+          const afterDelPixels = await cdp.getCanvasPixels();
+          const delDiff = computePixelMeanAbsDiff(beforeDelPixels, afterDelPixels);
+          assert.ok(
+            delDiff.changedRatio > 0.0008,
+            `Deleting real tooth #${fdi} (${presetId}) must visibly update 3D canvas (changedRatio=${delDiff.changedRatio.toFixed(5)})`
+          );
+
+          if (screenshotTargets.has(fdi)) {
+            await cdp.saveDebugScreenshot(
+              path.join(debugDir || '', `07_${presetId}_${fdi}_deleted.png`)
+            );
+          }
+
+          // Restore via Undo before proceeding to next tooth
+          await cdp.click('[data-testid="editor-undo-btn"]');
+          await sleep(550);
+          const restoredBtnText = await cdp.evalJs(
+            `document.querySelector('[data-testid="editor-delete-tooth-btn"]')?.textContent || ''`
+          );
+          assert.ok(
+            /Delete|刪除/i.test(restoredBtnText),
+            `Undo after deleting #${fdi} must restore Delete state (got "${restoredBtnText}")`
+          );
+        }
+      };
+
+      await verifyArchTeeth(upperFdis, 'upper', new Set([16, 13, 11]));
+      await verifyArchTeeth(lowerFdis, 'lower', new Set([34, 36, 41]));
+
+      // Open the bite (55% hinge opening) to capture crystal-clear unobstructed multi-angle
+      // visual audit screenshots of #13, #11, #25, and #34 (matching clinical inspection angles!)
+      await cdp.setRangeValue('[data-testid="articulation-progress-slider"]', 0.55);
+      await sleep(500);
+
+      await cdp.click('[data-testid="camera-preset-right"]');
+      await sleep(500);
+      await cdp.click('[data-testid="odontogram-tooth-13"]');
+      await sleep(500);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_open_13_selected.png'));
+      await cdp.click('[data-testid="editor-delete-tooth-btn"]');
+      await sleep(750);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_open_13_deleted.png'));
+      await cdp.click('[data-testid="editor-undo-btn"]');
+      await sleep(500);
+
+      await cdp.click('[data-testid="camera-preset-front"]');
+      await sleep(500);
+      await cdp.click('[data-testid="odontogram-tooth-11"]');
+      await sleep(450);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_front_11_selected.png'));
+      await cdp.click('[data-testid="editor-delete-tooth-btn"]');
+      await sleep(700);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_front_11_deleted.png'));
+      await cdp.click('[data-testid="editor-undo-btn"]');
+      await sleep(500);
+
+      await cdp.click('[data-testid="camera-preset-left"]');
+      await sleep(500);
+      await cdp.click('[data-testid="odontogram-tooth-25"]');
+      await sleep(450);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_left_25_selected.png'));
+      await cdp.click('[data-testid="editor-delete-tooth-btn"]');
+      await sleep(700);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_left_25_deleted.png'));
+      await cdp.click('[data-testid="editor-undo-btn"]');
+      await sleep(500);
+
+      await cdp.click('[data-testid="odontogram-tooth-34"]');
+      await sleep(450);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_left_34_selected.png'));
+      await cdp.click('[data-testid="editor-delete-tooth-btn"]');
+      await sleep(700);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_left_34_deleted.png'));
+      await cdp.click('[data-testid="editor-undo-btn"]');
+      await sleep(500);
+
+      await cdp.setRangeValue('[data-testid="articulation-progress-slider"]', 0);
+      await sleep(300);
+    });
   }
 
   // Zero runtime exceptions check

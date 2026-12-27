@@ -499,6 +499,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
               key={fdi}
               type="button"
               data-testid={`odontogram-tooth-${fdi}`}
+              data-present={isMissingBaseline ? 'false' : 'true'}
               onClick={() => handleSelectNativeTooth(fdi)}
               title={
                 seg

@@ -231,6 +231,7 @@ export const ViewportBottomHud: React.FC<ViewportBottomHudProps> = ({
               </div>
               <input
                 type="range"
+                data-testid="articulation-progress-slider"
                 min="0"
                 max="1"
                 step="0.01"

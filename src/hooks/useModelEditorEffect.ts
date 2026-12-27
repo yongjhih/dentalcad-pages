@@ -301,8 +301,8 @@ export function useModelEditorEffect({
           mat.wireframe = settings.wireframeOverlay || settings.shadingMode === 'wireframe';
           mat.clippingPlanes = clippingPlanes;
           mat.polygonOffset = true;
-          mat.polygonOffsetFactor = -2;
-          mat.polygonOffsetUnits = -4;
+          mat.polygonOffsetFactor = -6;
+          mat.polygonOffsetUnits = -12;
           toothMesh.renderOrder = 2;
         }
 
@@ -314,7 +314,10 @@ export function useModelEditorEffect({
 
         toothMesh.position.set(t.center.x + ox, t.center.y + oy, t.center.z + oz);
         toothMesh.rotation.set(0, 0, (rotDeg * Math.PI) / 180);
-        toothMesh.scale.setScalar(scale);
+        // Subtle 1.8% shell lift ONLY when highlighting an unmoved tooth over the textured base arch
+        // eliminates GPU Z-fighting between pentaTextureShader and MeshPhysicalMaterial!
+        const highlightLift = isSelected && !isMoved && !isDeleted && showGingiva ? 1.018 : 1.0;
+        toothMesh.scale.setScalar(scale * highlightLift);
 
         // Discrete tooth object visibility:
         // - Hidden if deleted or not present in baseline
