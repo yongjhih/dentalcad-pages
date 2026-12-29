@@ -349,25 +349,31 @@ async function runTests(cdp) {
     assert.ok(label11.includes('#11'), `Expected #11 selected, got: ${label11}`);
     const beforeMovePixels = await cdp.getCanvasPixels();
 
-    // Move via sliders (X, Y, Z, Rotation, Scale)
+    // Move via sliders (X, Y, Z, Rotation, Orthodontic Tip, Orthodontic Torque, Scale)
     await cdp.setRangeValue('[data-testid="editor-slider-dx"]', 4.0);
     await cdp.setRangeValue('[data-testid="editor-slider-dy"]', -2.6);
     await cdp.setRangeValue('[data-testid="editor-slider-dz"]', -2.0);
     await cdp.setRangeValue('[data-testid="editor-slider-rotation"]', 12);
+    await cdp.setRangeValue('[data-testid="editor-slider-tip"]', 10);
+    await cdp.setRangeValue('[data-testid="editor-slider-torque"]', -8);
     await cdp.setRangeValue('[data-testid="editor-slider-scale"]', 1.1);
-    await sleep(500);
+    await sleep(400);
 
     const sliderVals = await cdp.evalJs(`({
       dx: Number(document.querySelector('[data-testid="editor-slider-dx"]')?.value),
       dy: Number(document.querySelector('[data-testid="editor-slider-dy"]')?.value),
       dz: Number(document.querySelector('[data-testid="editor-slider-dz"]')?.value),
       rot: Number(document.querySelector('[data-testid="editor-slider-rotation"]')?.value),
+      tip: Number(document.querySelector('[data-testid="editor-slider-tip"]')?.value),
+      torque: Number(document.querySelector('[data-testid="editor-slider-torque"]')?.value),
       scale: Number(document.querySelector('[data-testid="editor-slider-scale"]')?.value),
     })`);
     assert.equal(sliderVals.dx, 4);
     assert.equal(sliderVals.dy, -2.6);
     assert.equal(sliderVals.dz, -2);
     assert.equal(sliderVals.rot, 12);
+    assert.equal(sliderVals.tip, 10);
+    assert.equal(sliderVals.torque, -8);
     assert.equal(sliderVals.scale, 1.1);
 
     const afterMovePixels = await cdp.getCanvasPixels();
@@ -557,6 +563,184 @@ async function runTests(cdp) {
     }
   });
 
+  await runCase('E2E-Mobile: Responsive 390x844 mobile layout has zero overflow, auto-collapsed HUD, and working split switcher', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await cdp.send('Page.navigate', {
+      url: `${BASE_URL}/?tab=editor&edit=1&lang=zh-TW`,
+    });
+    await cdp.waitForSelector('[data-testid="mobile-quick-bar"]');
+    await cdp.waitForSelector('[data-testid="viewport-hud-toggle"]');
+    await sleep(900);
+
+    const mobileCheck = await cdp.evalJs(`(() => {
+      const hudCollapsed = !document.querySelector('[data-testid="articulation-progress-slider"]');
+      const headerRect = document.querySelector('header')?.getBoundingClientRect();
+      const askAiRect = document.querySelector('[data-testid="header-ask-ai-btn"]')?.getBoundingClientRect();
+      const canvasRect = document.querySelector('canvas')?.getBoundingClientRect();
+      const camBtnRect = document.querySelector('[data-testid="mobile-camera-menu-btn"]')?.getBoundingClientRect();
+      const edBannerRect = document.querySelector('[data-testid="viewport-editor-banner"]')?.getBoundingClientRect();
+      const hudBarRect = document.querySelector('[data-testid="viewport-hud-toggle"]')?.closest('div.absolute')?.getBoundingClientRect();
+      const topOverlayBottom = Math.max(camBtnRect?.bottom || 0, edBannerRect?.bottom || 0);
+      const clear3DHeight = canvasRect && hudBarRect ? Math.round(hudBarRect.top - topOverlayBottom) : 0;
+      const topOverlap = Boolean(camBtnRect && edBannerRect && camBtnRect.bottom > edBannerRect.top + 1);
+      return {
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        headerHeight: headerRect ? Math.round(headerRect.height) : 0,
+        hudCollapsed,
+        askAiFitsInViewport: Boolean(askAiRect && askAiRect.right <= window.innerWidth + 1),
+        canvasHeight: canvasRect ? Math.round(canvasRect.height) : 0,
+        clear3DHeight,
+        clear3DRatio: canvasRect ? Number((clear3DHeight / canvasRect.height).toFixed(2)) : 0,
+        topOverlap,
+      };
+    })()`);
+
+    assert.equal(
+      mobileCheck.scrollWidth,
+      mobileCheck.innerWidth,
+      `Mobile viewport must have zero horizontal overflow (${JSON.stringify(mobileCheck)})`
+    );
+    assert.ok(
+      mobileCheck.headerHeight > 0 && mobileCheck.headerHeight <= 56,
+      `Mobile header must stay single-row slim (<=56px), got ${mobileCheck.headerHeight}px`
+    );
+    assert.equal(mobileCheck.hudCollapsed, true, 'Bottom 3D HUD must auto-collapse on mobile');
+    assert.equal(mobileCheck.askAiFitsInViewport, true, 'Header actions must fit within 390px mobile viewport without clipping');
+    assert.equal(mobileCheck.topOverlap, false, `Mobile top camera pill must NOT overlap editor chip (${JSON.stringify(mobileCheck)})`);
+    assert.ok(mobileCheck.canvasHeight >= 300, `Mobile 3D canvas height too small: ${mobileCheck.canvasHeight}px`);
+    assert.ok(
+      mobileCheck.clear3DRatio >= 0.55,
+      `Mobile 3D canvas must stay airy (>=55% clear height even in Editor mode), got ${JSON.stringify(mobileCheck)}`
+    );
+
+    // Verify mobile camera picker & header overflow menu open cleanly
+    await cdp.click('[data-testid="mobile-camera-menu-btn"]');
+    await sleep(200);
+    const hasCamPopover = await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-camera-menu-popover"]'))`);
+    assert.equal(hasCamPopover, true, 'Mobile camera menu popover must open on tap');
+    await cdp.click('[data-testid="mobile-camera-menu-btn"]');
+    await sleep(150);
+
+    await cdp.click('[data-testid="header-mobile-menu-btn"]');
+    await sleep(200);
+    const hasHeaderMenu = await cdp.evalJs(`Boolean(document.querySelector('[data-testid="header-mobile-menu-popover"]'))`);
+    assert.equal(hasHeaderMenu, true, 'Mobile header overflow menu must open on tap');
+    await cdp.click('[data-testid="header-mobile-menu-btn"]');
+    await sleep(150);
+
+    // Switch to 3D Max mode -> canvas must grow significantly
+    await cdp.click('[data-testid="mobile-layout-3d"]');
+    await sleep(300);
+    const maxCanvasH = await cdp.evalJs(`Math.round(document.querySelector('canvas')?.getBoundingClientRect().height || 0)`);
+    assert.ok(maxCanvasH > mobileCheck.canvasHeight + 100, `Mobile 3D Max must expand canvas (${mobileCheck.canvasHeight} -> ${maxCanvasH})`);
+
+    // Restore desktop emulation for subsequent cases
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await sleep(200);
+  });
+
+  await runCase('E2E-TabletFoldable: iPad Portrait (768x1024) & iPhone Duo Foldable (820x900) dual-pane adaptation and zero overlap', async () => {
+    // 1. Tablet Portrait (iPad 768x1024 with touch enabled)
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 768,
+      height: 1024,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await cdp.send('Page.navigate', {
+      url: `${BASE_URL}/?tab=editor&edit=1&lang=zh-TW`,
+    });
+    await cdp.waitForSelector('[data-testid="cad-workspace-main"]');
+    await sleep(800);
+
+    const tabletState = await cdp.evalJs(`(() => {
+      const main = document.querySelector('[data-testid="cad-workspace-main"]');
+      return {
+        formFactor: main?.getAttribute('data-form-factor'),
+        layoutDirection: main?.getAttribute('data-layout-direction'),
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        hasDualToggle: Boolean(document.querySelector('[data-testid="mobile-dual-pane-toggle-btn"]')),
+      };
+    })()`);
+
+    assert.equal(tabletState.formFactor, 'tablet-portrait', `Expected tablet-portrait at 768x1024, got ${JSON.stringify(tabletState)}`);
+    assert.equal(tabletState.layoutDirection, 'stacked', `Expected stacked default on tablet portrait, got ${JSON.stringify(tabletState)}`);
+    assert.equal(tabletState.scrollWidth, tabletState.innerWidth, `Tablet portrait overflow: ${JSON.stringify(tabletState)}`);
+    assert.equal(tabletState.hasDualToggle, true, 'Tablet portrait must offer 1-tap dual-pane side-by-side switch');
+
+    // Click 1-tap dual-pane button -> switches to side-by-side
+    await cdp.click('[data-testid="mobile-dual-pane-toggle-btn"]');
+    await sleep(350);
+    const tabletDualDir = await cdp.evalJs(
+      `document.querySelector('[data-testid="cad-workspace-main"]')?.getAttribute('data-layout-direction')`
+    );
+    assert.equal(tabletDualDir, 'side-by-side', 'Clicking dual-pane toggle on tablet portrait must switch to side-by-side');
+
+    // 2. Foldable Book Mode (iPhone Duo / Z Fold unfolded 820x900 with touch)
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 820,
+      height: 900,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await cdp.send('Page.navigate', {
+      url: `${BASE_URL}/?tab=editor&edit=1&lang=zh-TW`,
+    });
+    await cdp.waitForSelector('[data-testid="cad-workspace-main"]');
+    await sleep(800);
+
+    const foldableState = await cdp.evalJs(`(() => {
+      const main = document.querySelector('[data-testid="cad-workspace-main"]');
+      const camBar = document.querySelector('[data-testid="camera-preset-front"]')?.closest('div');
+      const toolBar = document.querySelector('[data-testid="viewport-editor-toggle"]')?.closest('div');
+      const camRect = camBar?.getBoundingClientRect();
+      const toolRect = toolBar?.getBoundingClientRect();
+      const verticalOverlap = Boolean(camRect && toolRect && camRect.bottom > toolRect.top + 1);
+      return {
+        formFactor: main?.getAttribute('data-form-factor'),
+        layoutDirection: main?.getAttribute('data-layout-direction'),
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        verticalOverlap,
+        hasSplitToggle: Boolean(document.querySelector('[data-testid="split-orientation-toggle-btn"]')),
+      };
+    })()`);
+
+    assert.equal(foldableState.formFactor, 'foldable-book', `Expected foldable-book at 820x900 touch, got ${JSON.stringify(foldableState)}`);
+    assert.equal(foldableState.layoutDirection, 'side-by-side', `Expected automatic side-by-side dual pane on foldable-book, got ${JSON.stringify(foldableState)}`);
+    assert.equal(foldableState.scrollWidth, foldableState.innerWidth, `Foldable-book overflow: ${JSON.stringify(foldableState)}`);
+    assert.equal(foldableState.verticalOverlap, false, `Camera preset bar must NOT overlap tool bar on foldable-book (${JSON.stringify(foldableState)})`);
+    assert.equal(foldableState.hasSplitToggle, true, 'Foldable-book must expose split orientation toggle');
+
+    // Toggle foldable layout side-by-side -> stacked -> side-by-side
+    await cdp.click('[data-testid="split-orientation-toggle-btn"]');
+    await sleep(300);
+    const stackedDir = await cdp.evalJs(
+      `document.querySelector('[data-testid="cad-workspace-main"]')?.getAttribute('data-layout-direction')`
+    );
+    assert.equal(stackedDir, 'stacked', 'Toggling split orientation on foldable-book must switch to stacked');
+
+    await cdp.click('[data-testid="mobile-dual-pane-toggle-btn"]');
+    await sleep(300);
+    const restoredSideDir = await cdp.evalJs(
+      `document.querySelector('[data-testid="cad-workspace-main"]')?.getAttribute('data-layout-direction')`
+    );
+    assert.equal(restoredSideDir, 'side-by-side', 'Toggling dual-pane button must switch foldable back to side-by-side');
+
+    // Restore clean desktop emulation
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await sleep(200);
+  });
+
   // Optional Real Clinical Scan E2E (runs when E2E_REAL_SCAN_DIR points to a local scan folder)
   const realScanDir = process.env.E2E_REAL_SCAN_DIR;
   if (realScanDir && fs.existsSync(realScanDir)) {
@@ -631,7 +815,7 @@ async function runTests(cdp) {
         // Capture unselected baseline for each tooth after clearing selection via Reset All
         for (const fdi of fdis) {
           await cdp.click(`[data-testid="odontogram-tooth-${fdi}"]`);
-          await sleep(450);
+          await sleep(180);
 
           const bannerText = await cdp.evalJs(
             `document.querySelector('[data-testid="viewport-editor-banner"]')?.textContent || ''`
@@ -649,7 +833,7 @@ async function runTests(cdp) {
           }
 
           await cdp.click('[data-testid="editor-delete-tooth-btn"]');
-          await sleep(650);
+          await sleep(280);
 
           const afterDelPixels = await cdp.getCanvasPixels();
           const delDiff = computePixelMeanAbsDiff(beforeDelPixels, afterDelPixels);
@@ -666,7 +850,7 @@ async function runTests(cdp) {
 
           // Restore via Undo before proceeding to next tooth
           await cdp.click('[data-testid="editor-undo-btn"]');
-          await sleep(550);
+          await sleep(220);
           const restoredBtnText = await cdp.evalJs(
             `document.querySelector('[data-testid="editor-delete-tooth-btn"]')?.textContent || ''`
           );
@@ -677,58 +861,63 @@ async function runTests(cdp) {
         }
       };
 
-      await verifyArchTeeth(upperFdis, 'upper', new Set([16, 13, 11]));
-      await verifyArchTeeth(lowerFdis, 'lower', new Set([34, 36, 41]));
+      await verifyArchTeeth(upperFdis, 'upper', new Set([16, 13, 12, 11, 21, 22, 23, 24, 25, 26]));
+      await verifyArchTeeth(lowerFdis, 'lower', new Set([47, 45, 44, 43, 42, 41, 31, 32, 33, 34, 36]));
 
-      // Open the bite (55% hinge opening) to capture crystal-clear unobstructed multi-angle
-      // visual audit screenshots of #13, #11, #25, and #34 (matching clinical inspection angles!)
-      await cdp.setRangeValue('[data-testid="articulation-progress-slider"]', 0.55);
-      await sleep(500);
+      // Open the bite (52% hinge opening) to capture unobstructed facial/buccal multi-angle
+      // visual audit screenshots of EVERY SINGLE present tooth (including #12 at 52% open bite!)
+      await cdp.setRangeValue('[data-testid="articulation-progress-slider"]', 0.52);
+      await sleep(350);
 
-      await cdp.click('[data-testid="camera-preset-right"]');
-      await sleep(500);
-      await cdp.click('[data-testid="odontogram-tooth-13"]');
-      await sleep(500);
-      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_open_13_selected.png'));
-      await cdp.click('[data-testid="editor-delete-tooth-btn"]');
-      await sleep(750);
-      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_open_13_deleted.png'));
-      await cdp.click('[data-testid="editor-undo-btn"]');
-      await sleep(500);
+      const facialAuditGroups = [
+        { preset: 'front', fdis: [12, 11, 21, 22, 42, 41, 31, 32] },
+        { preset: 'right', fdis: [16, 13, 12, 47, 45, 44, 43] },
+        { preset: 'left', fdis: [23, 24, 25, 26, 33, 34, 36] },
+      ];
 
-      await cdp.click('[data-testid="camera-preset-front"]');
-      await sleep(500);
-      await cdp.click('[data-testid="odontogram-tooth-11"]');
-      await sleep(450);
-      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_front_11_selected.png'));
-      await cdp.click('[data-testid="editor-delete-tooth-btn"]');
-      await sleep(700);
-      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_front_11_deleted.png'));
-      await cdp.click('[data-testid="editor-undo-btn"]');
-      await sleep(500);
-
-      await cdp.click('[data-testid="camera-preset-left"]');
-      await sleep(500);
-      await cdp.click('[data-testid="odontogram-tooth-25"]');
-      await sleep(450);
-      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_left_25_selected.png'));
-      await cdp.click('[data-testid="editor-delete-tooth-btn"]');
-      await sleep(700);
-      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_left_25_deleted.png'));
-      await cdp.click('[data-testid="editor-undo-btn"]');
-      await sleep(500);
-
-      await cdp.click('[data-testid="odontogram-tooth-34"]');
-      await sleep(450);
-      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_left_34_selected.png'));
-      await cdp.click('[data-testid="editor-delete-tooth-btn"]');
-      await sleep(700);
-      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_left_34_deleted.png'));
-      await cdp.click('[data-testid="editor-undo-btn"]');
-      await sleep(500);
+      const presentSet = new Set(presentFdis);
+      for (const group of facialAuditGroups) {
+        await cdp.click(`[data-testid="camera-preset-${group.preset}"]`);
+        await sleep(300);
+        for (const fdi of group.fdis) {
+          if (!presentSet.has(fdi)) continue;
+          if (!KEEP_SCREENSHOTS && ![13, 12, 11, 25, 34].includes(fdi)) continue;
+          await cdp.click(`[data-testid="odontogram-tooth-${fdi}"]`);
+          await sleep(180);
+          await cdp.saveDebugScreenshot(
+            path.join(debugDir || '', `07_open_${group.preset}_${fdi}_selected.png`)
+          );
+          await cdp.click('[data-testid="editor-delete-tooth-btn"]');
+          await sleep(260);
+          await cdp.saveDebugScreenshot(
+            path.join(debugDir || '', `07_open_${group.preset}_${fdi}_deleted.png`)
+          );
+          await cdp.click('[data-testid="editor-undo-btn"]');
+          await sleep(200);
+        }
+      }
 
       await cdp.setRangeValue('[data-testid="articulation-progress-slider"]', 0);
       await sleep(300);
+
+      // Verify missing-site prosthetic auto-add (#15 gap between #16 and #13) with adjacent shade matching
+      // and orthodontic 6-DOF Tip/Torque adjustment on real patient scan!
+      await cdp.click('[data-testid="camera-preset-right"]');
+      await sleep(450);
+      await cdp.click('[data-testid="odontogram-tooth-15"]');
+      await sleep(300);
+      await cdp.click('[data-testid="editor-auto-add-matching-btn"]');
+      await sleep(550);
+      const hasShadeSection = await cdp.evalJs(
+        `Boolean(document.querySelector('[data-testid="tooth-shade-section"]'))`
+      );
+      assert.equal(hasShadeSection, true, 'Placed tooth must display adjacent shade matcher controls');
+      await cdp.setRangeValue('[data-testid="editor-slider-tip"]', 8);
+      await cdp.setRangeValue('[data-testid="editor-slider-torque"]', -6);
+      await sleep(350);
+      await cdp.saveDebugScreenshot(path.join(debugDir || '', '07_missing_15_autoadd_shaded.png'));
+      await cdp.click('[data-testid="editor-reset-all-btn"]');
+      await sleep(350);
     });
   }
 

@@ -63,6 +63,12 @@
     @apply border-border;
   }
 
+  html,
+  body {
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
   body {
     @apply bg-background text-foreground transition-colors duration-200;
     font-feature-settings: "rlig" 1, "calt" 1;
@@ -94,6 +100,98 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Clean touch-scrollable strips without bulky browser scrollbars on mobile */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* iOS / Foldable safe-area clearances */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+}
+.px-safe {
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+}
+
+/* Container-aware inspector sidebar (adapts seamlessly on foldable half-screens & tablets) */
+.cad-inspector-container {
+  container-type: inline-size;
+  container-name: inspector;
+}
+
+/* W3C CSS Viewport Segments support for dual-screen foldables (Book Fold & Tabletop Flex) */
+@media (horizontal-viewport-segments: 2) {
+  .foldable-workspace {
+    display: grid !important;
+    grid-template-columns:
+      env(viewport-segment-width 0 0)
+      calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0))
+      env(viewport-segment-width 1 0);
+    grid-template-rows: 1fr;
+  }
+  .foldable-pane-primary {
+    grid-column: 1;
+    height: 100% !important;
+    width: 100% !important;
+  }
+  .foldable-hinge-spacer {
+    display: flex !important;
+    grid-column: 2;
+  }
+  .foldable-pane-secondary {
+    grid-column: 3;
+    height: 100% !important;
+    width: 100% !important;
+  }
+}
+
+@media (vertical-viewport-segments: 2) {
+  .foldable-workspace {
+    display: grid !important;
+    grid-template-columns: 1fr;
+    grid-template-rows:
+      env(viewport-segment-height 0 0)
+      calc(env(viewport-segment-top 0 1) - env(viewport-segment-bottom 0 0))
+      env(viewport-segment-height 0 1);
+  }
+  .foldable-pane-primary {
+    grid-column: 1;
+    grid-row: 1;
+    height: 100% !important;
+    width: 100% !important;
+  }
+  .foldable-hinge-spacer {
+    display: flex !important;
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .foldable-pane-secondary {
+    grid-column: 1;
+    grid-row: 3;
+    height: 100% !important;
+    width: 100% !important;
+  }
+}
+
+/* Larger finger-friendly slider thumbs on touch devices (phones, tablets, foldables) */
+@media (pointer: coarse) {
+  input[type="range"] {
+    min-height: 28px;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+  }
 }
 
 /* Subtle checkerboard for 3D viewport canvas backdrop (Light & Dark) */

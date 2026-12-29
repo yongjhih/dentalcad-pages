@@ -23,6 +23,9 @@ import {
   copySelectedTooth,
   pasteToothFromClipboard,
   computeEnamelProbability,
+  isNativeToothMoved,
+  computeToothTransformQuaternion,
+  sampleAdjacentToothShadeHex,
 } from '../utils/modelEditor';
 import { LoadedPentaTextures } from '../utils/pentaTextureShader';
 
@@ -417,7 +420,8 @@ describe('3D Dental Model & Tooth Editor Engine (modelEditor.ts)', () => {
 
     const tooth36 = lowerTeeth.find((t) => t.fdi === 36)!;
     expect(tooth36).toBeDefined();
-    const expectedZ = tooth37.zOcclusal - 2.39;
+    // Upgraded realistic lower 2nd molar crown height = 7.4mm -> cusp offset = 7.4 * 0.44 = 3.256mm
+    const expectedZ = tooth37.zOcclusal - 7.4 * 0.44;
     expect(placed37.position.z).toBeCloseTo(expectedZ, 1);
 
     // Gingiva base with placed tooth: gingiva adapts smoothly to the placed tooth emergence profile
@@ -857,5 +861,89 @@ describe('3D Dental Model & Tooth Editor Engine (modelEditor.ts)', () => {
     expect(meanCrestZ).toBeLessThan(meanRimZ);
     // Healed crest carries healthy pink mucosal coloration (R > G)
     expect(crestSumR / crestCount).toBeGreaterThan(crestSumG / crestCount + 0.15);
+  });
+
+  it('supports 6-DOF orthodontic Tip & Torque angulation, adjacent enamel shade matching, and anatomical library crowns', () => {
+    // 1. isNativeToothMoved must detect pure Tip or Torque orthodontic edits
+    expect(
+      isNativeToothMoved({
+        fdi: 11,
+        deleted: false,
+        offsetMm: { x: 0, y: 0, z: 0 },
+        rotationDeg: 0,
+        tipDeg: 8,
+        torqueDeg: 0,
+        scale: 1,
+      })
+    ).toBe(true);
+    expect(
+      isNativeToothMoved({
+        fdi: 11,
+        deleted: false,
+        offsetMm: { x: 0, y: 0, z: 0 },
+        rotationDeg: 0,
+        tipDeg: 0,
+        torqueDeg: -10,
+        scale: 1,
+      })
+    ).toBe(true);
+
+    // 2. computeToothTransformQuaternion produces non-identity valid unit quaternions for Tip & Torque
+    const qNative = computeToothTransformQuaternion({
+      archAngleDeg: -110,
+      rotationDeg: 5,
+      tipDeg: 12,
+      torqueDeg: -8,
+      isUpper: true,
+      isLibraryLocal: false,
+    });
+    expect(Math.abs(qNative.length() - 1)).toBeLessThan(1e-5);
+    expect(qNative.w).toBeLessThan(0.998);
+
+    // 3. Adjacent enamel shade sampling blends immediate neighbors
+    const mockTeeth = [
+      {
+        fdi: 16 as const,
+        isUpper: true,
+        morphology: 'molar1' as const,
+        labelZh: '#16',
+        labelEn: '#16',
+        center: { x: -24, y: -10, z: 4 },
+        radiusXY: { rx: 5, ry: 5 },
+        angleDeg: -150,
+        zCervical: 8,
+        zOcclusal: 0,
+        presentInBaseline: true,
+        enamelShadeHex: '#d4c4a8',
+      },
+      {
+        fdi: 13 as const,
+        isUpper: true,
+        morphology: 'canine' as const,
+        labelZh: '#13',
+        labelEn: '#13',
+        center: { x: -15, y: -35, z: 3 },
+        radiusXY: { rx: 4, ry: 4 },
+        angleDeg: -130,
+        zCervical: 8,
+        zOcclusal: -1,
+        presentInBaseline: true,
+        enamelShadeHex: '#d8caa8',
+      },
+    ];
+    const matchedShade = sampleAdjacentToothShadeHex(mockTeeth, 15, true);
+    expect(matchedShade).toMatch(/^#[0-9a-f]{6}$/);
+    expect(matchedShade).not.toBe('#ffffff');
+
+    // 4. Anatomical library crowns: central incisor is wider mesiodistally than labiolingually & shaded in linear RGB
+    const incisor = createLibraryToothGeometry('central', true, 'anatomical', '#d6c5a7');
+    incisor.computeBoundingBox();
+    const incSize = new THREE.Vector3();
+    incisor.boundingBox!.getSize(incSize);
+    expect(incSize.y).toBeGreaterThan(incSize.x);
+    expect(incSize.z).toBeGreaterThan(8.5);
+    const colAttr = incisor.getAttribute('color') as THREE.BufferAttribute;
+    expect(colAttr.getX(0)).toBeLessThan(0.78);
+    expect(colAttr.getX(0)).toBeGreaterThan(colAttr.getZ(0));
   });
 });

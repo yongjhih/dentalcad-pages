@@ -29,7 +29,7 @@ export const ViewportDiffBanner: React.FC<ViewportDiffBannerProps> = ({
   return (
     <div
       data-testid="viewport-diff-banner"
-      className="absolute top-32 sm:top-28 left-20 sm:left-24 z-30 bg-white/95 dark:bg-[#0f172a]/95 border border-cyan-500/50 text-slate-900 dark:text-slate-100 px-3 py-2 rounded-xl text-xs flex flex-col gap-1.5 shadow-lg backdrop-blur max-w-xs sm:max-w-md"
+      className="absolute top-[48px] sm:top-28 left-2 sm:left-24 right-2 sm:right-auto z-30 bg-white/95 dark:bg-[#0f172a]/95 border border-cyan-500/50 text-slate-900 dark:text-slate-100 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs flex flex-col gap-1.5 shadow-lg backdrop-blur sm:max-w-md"
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 font-semibold text-cyan-600 dark:text-cyan-400">

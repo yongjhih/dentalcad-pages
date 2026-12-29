@@ -75,7 +75,10 @@ import {
   PanelRightOpen,
   ChevronDown,
   ChevronUp,
+  Columns2,
+  Rows2,
 } from 'lucide-react';
+import { useDevicePosture } from './hooks/useDevicePosture';
 
 type TabType = ViewerTabType;
 type MobileLayoutMode = 'split' | '3d' | 'panel';
@@ -450,6 +453,34 @@ export const App: React.FC = () => {
     const p = new URLSearchParams(window.location.search).get('showcase');
     return p === '1' || p === 'true';
   });
+
+  // Device form-factor & foldable posture detection (Phone, Tablet/iPad, Foldable Book/Tabletop, Desktop)
+  const devicePosture = useDevicePosture();
+  const [splitOrientationOverride, setSplitOrientationOverride] = useState<'auto' | 'side' | 'stack'>('auto');
+  const isSideBySideLayout =
+    splitOrientationOverride === 'side'
+      ? true
+      : splitOrientationOverride === 'stack'
+      ? false
+      : devicePosture.preferSideBySide;
+  const effectiveSideSidebarWidth = useMemo(() => {
+    if (devicePosture.horizontalSegments >= 2 && devicePosture.rightSegmentWidthPx) {
+      return devicePosture.rightSegmentWidthPx;
+    }
+    if (devicePosture.formFactor === 'foldable-book') {
+      return Math.max(300, Math.min(440, Math.round(devicePosture.width * 0.46)));
+    }
+    if (devicePosture.formFactor === 'phone-landscape') {
+      return Math.max(260, Math.min(360, Math.round(devicePosture.width * 0.44)));
+    }
+    if (devicePosture.formFactor === 'tablet-landscape') {
+      return Math.max(360, Math.min(460, Math.round(devicePosture.width * 0.41)));
+    }
+    if (devicePosture.formFactor === 'tablet-portrait') {
+      return Math.max(320, Math.min(390, Math.round(devicePosture.width * 0.47)));
+    }
+    return sidebarWidth;
+  }, [devicePosture, sidebarWidth]);
 
   // Mobile layout ratio mode ('split' | '3d' | 'panel') for small screens
   const [mobileLayoutMode, setMobileLayoutMode] = useState<MobileLayoutMode>('split');
@@ -850,22 +881,41 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Main CAD Workspace Layout */}
-      <main ref={mainRef} className="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
-        {/* Left: 3D Dental CAD Viewport Canvas */}
+      {/* Main CAD Workspace Layout (Responsive Phone / Tablet / Foldable Dual-Screen Book & Tabletop / Desktop) */}
+      <main
+        ref={mainRef}
+        data-testid="cad-workspace-main"
+        data-form-factor={devicePosture.formFactor}
+        data-layout-direction={isSideBySideLayout ? 'side-by-side' : 'stacked'}
+        className={`flex-1 flex overflow-hidden relative foldable-workspace ${
+          isSideBySideLayout ? 'flex-row' : 'flex-col'
+        }`}
+      >
+        {/* Left / Top: 3D Dental CAD Viewport Canvas */}
         <section
-          className={`relative overflow-hidden border-b lg:border-b-0 ${
-            sidebarCollapsed ? 'lg:border-r-0 flex-1 h-full' : 'lg:border-r-0'
-          } border-slate-200 dark:border-slate-800 lg:flex-1 lg:h-full ${
+          style={
+            !sidebarCollapsed && devicePosture.horizontalSegments >= 2 && devicePosture.leftSegmentWidthPx
+              ? { width: `${devicePosture.leftSegmentWidthPx}px`, flex: '0 0 auto' }
+              : !sidebarCollapsed && devicePosture.verticalSegments >= 2 && devicePosture.topSegmentHeightPx
+              ? { height: `${devicePosture.topSegmentHeightPx}px`, flex: '0 0 auto' }
+              : undefined
+          }
+          className={`relative overflow-hidden foldable-pane-primary border-slate-200 dark:border-slate-800 ${
+            isSideBySideLayout ? 'border-b-0 flex-1 h-full' : 'border-b'
+          } ${
             isResizingSidebar ? 'transition-none select-none' : 'transition-all'
           } ${
             sidebarCollapsed
-              ? 'flex-1'
+              ? 'flex-1 h-full'
+              : isSideBySideLayout
+              ? 'flex-1 h-full min-w-0'
               : mobileLayoutMode === '3d'
-              ? 'h-[66dvh]'
+              ? 'h-[74dvh]'
               : mobileLayoutMode === 'panel'
               ? 'h-[26dvh]'
-              : 'h-[45dvh]'
+              : devicePosture.formFactor === 'tablet-portrait'
+              ? 'h-[50dvh]'
+              : 'h-[48dvh]'
           }`}
         >
           <DentalViewer3D
@@ -914,10 +964,26 @@ export const App: React.FC = () => {
           )}
         </section>
 
-        {/* Mobile Quick Upload & Viewport Layout Bar (Dedicated Touch-Friendly Upload & Split Controls) */}
+        {/* Hinge-Safe Spacer for Physical Foldable Dual-Screen Displays (Book Fold / Tabletop Flex) */}
+        {!sidebarCollapsed && devicePosture.hingeSizePx > 0 && (
+          <div
+            data-testid="foldable-hinge-spacer"
+            aria-hidden="true"
+            style={
+              devicePosture.horizontalSegments >= 2
+                ? { width: `${devicePosture.hingeSizePx}px` }
+                : { height: `${devicePosture.hingeSizePx}px` }
+            }
+            className="foldable-hinge-spacer flex-shrink-0 bg-slate-200/80 dark:bg-slate-900 border-slate-300 dark:border-slate-800"
+          />
+        )}
+
+        {/* Slim Mobile Sheet Handle & Viewport Layout Bar (Clean divider without duplicating Header Load buttons) */}
         <div
           data-testid="mobile-quick-bar"
-          className="lg:hidden flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-white dark:bg-[#0b101b] border-b border-slate-200 dark:border-slate-800 flex-shrink-0 overflow-x-auto"
+          className={`${
+            isSideBySideLayout ? 'hidden' : 'flex lg:hidden'
+          } items-center justify-center sm:justify-between gap-2 px-2.5 py-1 sm:py-1.5 bg-white dark:bg-[#0b101b] border-b border-slate-200 dark:border-slate-800 flex-shrink-0 overflow-x-auto no-scrollbar`}
         >
           {/* Hidden Mobile File Inputs */}
           <input
@@ -961,12 +1027,13 @@ export const App: React.FC = () => {
             }}
           />
 
-          <div className="flex items-center gap-1 flex-shrink-0">
+          {/* Quick per-arch STL upload buttons on Tablet Portrait (sm+); Phones use the Header Upload button to stay decluttered */}
+          <div className="hidden sm:flex items-center gap-1 flex-shrink-0">
             <button
               type="button"
               data-testid="mobile-upload-bundle-btn"
               onClick={() => mobileBundleInputRef.current?.click()}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors"
+              className="flex items-center gap-1 px-2 py-1 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors"
             >
               <Upload className="w-3 h-3" />
               <span>{tr(locale, '加載', 'Load')}</span>
@@ -975,29 +1042,29 @@ export const App: React.FC = () => {
               type="button"
               data-testid="mobile-upload-upper-btn"
               onClick={() => mobileUpperInputRef.current?.click()}
-              className="flex items-center gap-1 px-2 py-1 rounded bg-amber-500/15 dark:bg-amber-950/60 border border-amber-500/40 text-amber-800 dark:text-amber-300 text-[11px] font-medium whitespace-nowrap transition-colors"
+              className="flex items-center gap-1 px-2 py-1 rounded-md bg-amber-500/15 dark:bg-amber-950/60 border border-amber-500/40 text-amber-800 dark:text-amber-300 text-[11px] font-medium whitespace-nowrap transition-colors"
             >
               <Upload className="w-3 h-3" />
-              <span>{tr(locale, '上顎 STL', 'Upper STL')}</span>
+              <span>{tr(locale, '上顎', 'Upper')}</span>
             </button>
             <button
               type="button"
               data-testid="mobile-upload-lower-btn"
               onClick={() => mobileLowerInputRef.current?.click()}
-              className="flex items-center gap-1 px-2 py-1 rounded bg-sky-500/15 dark:bg-sky-950/60 border border-sky-500/40 text-sky-800 dark:text-sky-300 text-[11px] font-medium whitespace-nowrap transition-colors"
+              className="flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/15 dark:bg-sky-950/60 border border-sky-500/40 text-sky-800 dark:text-sky-300 text-[11px] font-medium whitespace-nowrap transition-colors"
             >
               <Upload className="w-3 h-3" />
-              <span>{tr(locale, '下顎 STL', 'Lower STL')}</span>
+              <span>{tr(locale, '下顎', 'Lower')}</span>
             </button>
           </div>
 
-          {/* Mobile Viewport Height Switcher & Sidebar Collapse Toggle */}
-          <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-900 p-0.5 rounded border border-slate-200 dark:border-slate-800 flex-shrink-0">
+          {/* Mobile Viewport Height Switcher & Tablet Dual-Pane Toggle */}
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-0.5 rounded-full sm:rounded-md border border-slate-200 dark:border-slate-800 flex-shrink-0">
             {(
               [
-                { id: '3d', label: tr(locale, '3D 放大', '3D Max') },
+                { id: '3d', label: tr(locale, '3D 滿版', '3D') },
                 { id: 'split', label: tr(locale, '分割', 'Split') },
-                { id: 'panel', label: tr(locale, '面板放大', 'Panel') },
+                { id: 'panel', label: tr(locale, '面板', 'Panel') },
               ] as { id: MobileLayoutMode; label: string }[]
             ).map((mode) => (
               <button
@@ -1008,7 +1075,7 @@ export const App: React.FC = () => {
                   setSidebarCollapsed(false);
                   setMobileLayoutMode(mode.id);
                 }}
-                className={`px-2 py-0.5 rounded text-[10px] font-medium whitespace-nowrap transition-colors ${
+                className={`px-3 sm:px-2 py-0.5 sm:py-1 rounded-full sm:rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
                   !sidebarCollapsed && mobileLayoutMode === mode.id
                     ? 'bg-sky-500 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
@@ -1017,11 +1084,26 @@ export const App: React.FC = () => {
                 {mode.label}
               </button>
             ))}
+            {devicePosture.width >= 600 && (
+              <button
+                type="button"
+                data-testid="mobile-dual-pane-toggle-btn"
+                onClick={() => {
+                  setSidebarCollapsed(false);
+                  setSplitOrientationOverride('side');
+                }}
+                className="flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 whitespace-nowrap transition-colors"
+                title={tr(locale, '切換為並排雙屏模式（適合平板與摺疊機）', 'Switch to Side-by-Side Dual-Pane (Tablet / Foldable)')}
+              >
+                <Columns2 className="w-3 h-3" />
+                <span>{tr(locale, '雙屏', 'Dual')}</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="mobile-sidebar-toggle-btn"
               onClick={() => setSidebarCollapsed((v) => !v)}
-              className={`flex items-center gap-0.5 px-2 py-0.5 rounded text-[10px] font-medium whitespace-nowrap transition-colors ${
+              className={`hidden sm:flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
                 sidebarCollapsed
                   ? 'bg-sky-500 text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400'
@@ -1035,25 +1117,25 @@ export const App: React.FC = () => {
               {sidebarCollapsed ? (
                 <>
                   <ChevronUp className="w-3 h-3" />
-                  <span>{tr(locale, '展開', 'Expand')}</span>
+                  <span>{tr(locale, '展開', 'Open')}</span>
                 </>
               ) : (
                 <>
                   <ChevronDown className="w-3 h-3" />
-                  <span>{tr(locale, '收折', 'Collapse')}</span>
+                  <span>{tr(locale, '收折', 'Hide')}</span>
                 </>
               )}
             </button>
           </div>
         </div>
 
-        {/* Resizable Divider between 3D Viewport and Sidebar (Desktop only) */}
-        {!sidebarCollapsed && (
+        {/* Resizable Divider between 3D Viewport and Sidebar (Desktop / Side-by-Side Non-Hinge) */}
+        {!sidebarCollapsed && isSideBySideLayout && devicePosture.hingeSizePx === 0 && (
           <div
             data-testid="sidebar-resize-handle"
             role="separator"
             aria-orientation="vertical"
-            aria-valuenow={sidebarWidth}
+            aria-valuenow={effectiveSideSidebarWidth}
             aria-valuemin={MIN_SIDEBAR_WIDTH}
             aria-valuemax={MAX_SIDEBAR_WIDTH}
             tabIndex={0}
@@ -1065,7 +1147,7 @@ export const App: React.FC = () => {
               '拖曳分隔線調整側欄寬度（雙擊重置寬度）',
               'Drag divider to resize sidebar (double-click to reset)'
             )}
-            className={`hidden lg:flex flex-col justify-center items-center w-2 -mx-1 z-30 cursor-col-resize select-none group transition-colors focus:outline-none focus:ring-1 focus:ring-sky-500 ${
+            className={`hidden md:flex flex-col justify-center items-center w-2 -mx-1 z-30 cursor-col-resize select-none group transition-colors focus:outline-none focus:ring-1 focus:ring-sky-500 ${
               isResizingSidebar
                 ? 'bg-sky-500 text-white'
                 : 'hover:bg-sky-500/20 active:bg-sky-500/40 text-slate-400 dark:text-slate-500 hover:text-sky-500 border-x border-slate-200 dark:border-slate-800'
@@ -1090,49 +1172,56 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* Right: Clinical Dossier, Articulator, 5-View Gallery, Tools, & XML Tabs */}
+        {/* Right / Bottom: Clinical Dossier, Articulator, 5-View Gallery, Tools, & XML Tabs */}
         <aside
           data-testid="right-sidebar-panel"
           style={
-            !sidebarCollapsed
-              ? ({ '--sidebar-width': `${sidebarWidth}px` } as React.CSSProperties)
+            !sidebarCollapsed && isSideBySideLayout
+              ? ({
+                  '--sidebar-width': `${effectiveSideSidebarWidth}px`,
+                  width: `${effectiveSideSidebarWidth}px`,
+                } as React.CSSProperties)
               : undefined
           }
           className={`${
             sidebarCollapsed
               ? 'hidden'
-              : 'w-full lg:w-[var(--sidebar-width)] flex-shrink-0 flex flex-col flex-1 lg:flex-initial lg:h-full'
-          } bg-slate-50 dark:bg-[#0c1220] overflow-hidden ${
+              : isSideBySideLayout
+              ? 'flex-shrink-0 flex flex-col h-full border-l border-slate-200 dark:border-slate-800'
+              : 'w-full flex-shrink-0 flex flex-col flex-1'
+          } foldable-pane-secondary cad-inspector-container bg-slate-50 dark:bg-[#0c1220] overflow-hidden ${
             isResizingSidebar ? 'select-none transition-none' : 'transition-all'
           }`}
         >
-          {/* Tab Selection Bar */}
-          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#090d16] px-2 pt-2 flex-shrink-0 gap-1 overflow-x-auto transition-colors">
-            <div className="flex items-center gap-1 overflow-x-auto min-w-0">
+          {/* Tab Selection Bar (Crisp short labels on phones so 5 tabs fit without truncation!) */}
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#090d16] px-1.5 sm:px-2 pt-1 sm:pt-1.5 flex-shrink-0 gap-1 overflow-x-auto no-scrollbar transition-colors">
+            <div className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1">
               <button
                 data-testid="tab-articulator"
                 onClick={() => setActiveTab('articulator')}
-                className={`flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
                   activeTab === 'articulator'
                     ? 'border-sky-500 dark:border-sky-400 text-sky-600 dark:text-sky-300 bg-sky-500/5 dark:bg-slate-900/60 rounded-t'
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <Activity className="w-3.5 h-3.5" />
-                <span>{tr(locale, '咬合模擬與熱力圖', 'Articulator & Occlusogram')}</span>
+                <span className="sm:hidden">{tr(locale, '咬合', 'Bite')}</span>
+                <span className="hidden sm:inline">{tr(locale, '咬合模擬與熱力圖', 'Articulator & Occlusogram')}</span>
               </button>
 
               <button
                 data-testid="tab-diff"
                 onClick={() => setActiveTab('diff')}
-                className={`flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
                   activeTab === 'diff'
                     ? 'border-cyan-500 dark:border-cyan-400 text-cyan-600 dark:text-cyan-300 bg-cyan-500/5 dark:bg-slate-900/60 rounded-t'
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <GitCompare className="w-3.5 h-3.5" />
-                <span>{tr(locale, '3D 差異比對', '3D Model Diff')}</span>
+                <span className="sm:hidden">{tr(locale, '比對', 'Diff')}</span>
+                <span className="hidden sm:inline">{tr(locale, '3D 差異比對', '3D Model Diff')}</span>
               </button>
 
               <button
@@ -1147,84 +1236,126 @@ export const App: React.FC = () => {
                     },
                   }));
                 }}
-                className={`flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
                   activeTab === 'editor'
                     ? 'border-violet-500 dark:border-violet-400 text-violet-600 dark:text-violet-300 bg-violet-500/5 dark:bg-slate-900/60 rounded-t'
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <Wand2 className="w-3.5 h-3.5" />
-                <span>{tr(locale, '3D 齒列編輯', '3D Tooth Editor')}</span>
+                <span className="sm:hidden">{tr(locale, '編輯', 'Edit')}</span>
+                <span className="hidden sm:inline">{tr(locale, '3D 齒列編輯', '3D Tooth Editor')}</span>
               </button>
 
               <button
                 data-testid="tab-gallery"
                 onClick={() => setActiveTab('gallery')}
-                className={`flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
                   activeTab === 'gallery'
                     ? 'border-sky-500 dark:border-sky-400 text-sky-600 dark:text-sky-300 bg-sky-500/5 dark:bg-slate-900/60 rounded-t'
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <ImageIcon className="w-3.5 h-3.5" />
-                <span>{tr(locale, '五方位攝影', '5-View Photos')}</span>
+                <span className="sm:hidden">{tr(locale, '照片', 'Photos')}</span>
+                <span className="hidden sm:inline">{tr(locale, '五方位攝影', '5-View Photos')}</span>
               </button>
 
               <button
                 data-testid="tab-tools"
                 onClick={() => setActiveTab('tools')}
-                className={`flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
                   activeTab === 'tools'
                     ? 'border-sky-500 dark:border-sky-400 text-sky-600 dark:text-sky-300 bg-sky-500/5 dark:bg-slate-900/60 rounded-t'
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <Sliders className="w-3.5 h-3.5" />
-                <span>{tr(locale, '材質與剖面', 'Shaders & Clipping')}</span>
+                <span className="sm:hidden">{tr(locale, '材質', 'Shaders')}</span>
+                <span className="hidden sm:inline">{tr(locale, '材質與剖面', 'Shaders & Clipping')}</span>
               </button>
 
               <button
                 data-testid="tab-dossier"
                 onClick={() => setActiveTab('dossier')}
-                className={`flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
                   activeTab === 'dossier'
                     ? 'border-sky-500 dark:border-sky-400 text-sky-600 dark:text-sky-300 bg-sky-500/5 dark:bg-slate-900/60 rounded-t'
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>{tr(locale, '規格與歸檔', 'Specs & Archive')}</span>
+                <span className="sm:hidden">{tr(locale, '檔案', 'Specs')}</span>
+                <span className="hidden sm:inline">{tr(locale, '規格與歸檔', 'Specs & Archive')}</span>
               </button>
 
               <button
                 data-testid="tab-xml"
                 onClick={() => setActiveTab('xml')}
-                className={`flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
                   activeTab === 'xml'
                     ? 'border-sky-500 dark:border-sky-400 text-sky-600 dark:text-sky-300 bg-sky-500/5 dark:bg-slate-900/60 rounded-t'
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <Code className="w-3.5 h-3.5" />
-                <span>{tr(locale, '原始 XML', 'Raw XML')}</span>
+                <span className="sm:hidden">XML</span>
+                <span className="hidden sm:inline">{tr(locale, '原始 XML', 'Raw XML')}</span>
               </button>
             </div>
 
-            {/* Collapse Sidebar Button */}
-            <button
-              type="button"
-              data-testid="sidebar-collapse-btn"
-              onClick={() => setSidebarCollapsed(true)}
-              title={tr(locale, '收折側欄面板', 'Collapse Sidebar Panel')}
-              className="flex items-center gap-1 px-2 py-1.5 mb-1 ml-1 rounded text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 flex-shrink-0 transition-colors"
-            >
-              <PanelRightClose className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{tr(locale, '收折', 'Collapse')}</span>
-            </button>
+            {/* Tablet / Foldable Dual-Pane vs Stacked Split Toggle + Collapse Sidebar Button (Hidden on portrait phones to avoid duplication) */}
+            <div className="hidden sm:flex items-center gap-0.5 mb-1 ml-1 flex-shrink-0">
+              {devicePosture.formFactor !== 'desktop' && (
+                <button
+                  type="button"
+                  data-testid="split-orientation-toggle-btn"
+                  onClick={() =>
+                    setSplitOrientationOverride((prev) => {
+                      const currentlySide =
+                        prev === 'side'
+                          ? true
+                          : prev === 'stack'
+                          ? false
+                          : devicePosture.preferSideBySide;
+                      return currentlySide ? 'stack' : 'side';
+                    })
+                  }
+                  title={
+                    isSideBySideLayout
+                      ? tr(locale, '切換為上下分割版面', 'Switch to Top/Bottom Stacked Layout')
+                      : tr(locale, '切換為左右雙屏並排版面', 'Switch to Side-by-Side Dual-Screen Layout')
+                  }
+                  className="flex items-center gap-1 px-2 py-1.5 rounded text-xs font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 transition-colors"
+                >
+                  {isSideBySideLayout ? (
+                    <Rows2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Columns2 className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden md:inline">
+                    {isSideBySideLayout
+                      ? tr(locale, '上下', 'Stack')
+                      : tr(locale, '雙屏', 'Dual')}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="sidebar-collapse-btn"
+                onClick={() => setSidebarCollapsed(true)}
+                title={tr(locale, '收折側欄面板', 'Collapse Sidebar Panel')}
+                className="flex items-center gap-1 px-2 py-1.5 rounded text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <PanelRightClose className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{tr(locale, '收折', 'Collapse')}</span>
+              </button>
+            </div>
           </div>
 
           {/* Tab Content Panel (Scrollable) */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+          <div className="flex-1 overflow-y-auto p-3 sm:p-5 pb-safe">
             {activeTab === 'dossier' && (
               <CaseDossier
                 caseBundle={activeCase}

@@ -41,7 +41,19 @@ export const ViewportBottomHud: React.FC<ViewportBottomHudProps> = ({
   fps,
   locale = 'en',
 }) => {
-  const [hudCollapsed, setHudCollapsed] = useState<boolean>(false);
+  // Auto-collapse the bottom 3D HUD on phones, landscape phones, tablets, and foldable panes
+  // so the 3D dental arch stays unobstructed! Desktop mouse viewports (>=1024x600) start expanded.
+  const [hudCollapsed, setHudCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const isCoarsePointer =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    return (
+      window.innerWidth < 1024 ||
+      window.innerHeight < 600 ||
+      (isCoarsePointer && window.innerWidth < 1200)
+    );
+  });
 
   const handleUpdateArticulator = (patch: Partial<ArticulatorSettings>) => {
     onSettingsChange((prev) => ({
@@ -54,15 +66,57 @@ export const ViewportBottomHud: React.FC<ViewportBottomHudProps> = ({
   };
 
   return (
-    <div className="absolute bottom-2.5 sm:bottom-4 left-2.5 sm:left-4 right-2.5 sm:right-auto z-30 flex flex-col gap-1.5 sm:gap-2 max-w-full sm:max-w-md">
-      <div className="bg-white/95 dark:bg-[#0f172a]/95 border border-slate-200 dark:border-slate-800 p-2.5 sm:p-3 rounded-lg backdrop-blur shadow-lg text-xs space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5 truncate">
-            <Layers className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 flex-shrink-0" />
-            <span className="truncate">
-              {tr(locale, '咬合運動模擬與牙弓檢視', 'Articulation & Arch Control')}
+    <div className="absolute bottom-2 sm:bottom-4 left-2 sm:left-4 right-2 sm:right-auto z-30 flex flex-col gap-1.5 sm:gap-2 max-w-full sm:max-w-md">
+      <div
+        className={`bg-white/92 dark:bg-[#0f172a]/88 border border-slate-200/90 dark:border-slate-800/90 backdrop-blur-md shadow-lg text-xs max-h-[54vh] sm:max-h-none overflow-y-auto no-scrollbar ${
+          hudCollapsed
+            ? 'px-2 py-1.5 sm:px-3 sm:py-2 rounded-full sm:rounded-lg'
+            : 'px-2.5 py-2 sm:p-3 rounded-xl sm:rounded-lg space-y-2'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {/* Compact inline Play/Pause right in the collapsed bar on mobile */}
+            {hudCollapsed && (
+              <button
+                type="button"
+                onClick={() =>
+                  onSettingsChange((prev) => ({
+                    ...prev,
+                    articulator: {
+                      ...prev.articulator,
+                      isPlaying: !prev.articulator.isPlaying,
+                    },
+                  }))
+                }
+                className="p-1.5 rounded-md bg-sky-500 text-white hover:bg-sky-600 transition-colors flex-shrink-0"
+                title={
+                  settings.articulator.isPlaying
+                    ? tr(locale, '暫停咬合運動', 'Pause articulation')
+                    : tr(locale, '自動播放咬合運動', 'Auto-play articulation')
+                }
+              >
+                {settings.articulator.isPlaying ? (
+                  <Pause className="w-3 h-3" />
+                ) : (
+                  <Play className="w-3 h-3" />
+                )}
+              </button>
+            )}
+            <span className="font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5 truncate">
+              <Layers className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 flex-shrink-0 hidden sm:inline" />
+              <span className="truncate sm:hidden text-[11px]">
+                {hudCollapsed
+                  ? settings.articulator.progress === 0
+                    ? tr(locale, '咬合控制 · CO', 'Controls · CO')
+                    : `${Math.round(settings.articulator.progress * 100)}% · ${currentKinematics.incisalOpeningMm.toFixed(1)}mm`
+                  : tr(locale, '咬合與牙弓控制', 'Arch & Bite')}
+              </span>
+              <span className="truncate hidden sm:inline">
+                {tr(locale, '咬合運動模擬與牙弓檢視', 'Articulation & Arch Control')}
+              </span>
             </span>
-          </span>
+          </div>
           <div className="flex items-center gap-1 flex-shrink-0">
             <button
               type="button"
@@ -72,7 +126,7 @@ export const ViewportBottomHud: React.FC<ViewportBottomHudProps> = ({
                   showUpper: !prev.showUpper,
                 }))
               }
-              className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors flex items-center gap-1 ${
+              className={`px-2 py-1 sm:py-0.5 rounded text-[11px] font-medium transition-colors flex items-center gap-1 ${
                 settings.showUpper
                   ? 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-200 border border-amber-500/40'
                   : 'bg-slate-100 dark:bg-slate-800/80 text-slate-400 border border-transparent'
@@ -83,7 +137,8 @@ export const ViewportBottomHud: React.FC<ViewportBottomHudProps> = ({
               ) : (
                 <EyeOff className="w-3 h-3" />
               )}
-              {tr(locale, '上顎 (U)', 'Upper (U)')}
+              <span className="sm:hidden">{tr(locale, '上顎', 'U')}</span>
+              <span className="hidden sm:inline">{tr(locale, '上顎 (U)', 'Upper (U)')}</span>
             </button>
             <button
               type="button"
@@ -93,7 +148,7 @@ export const ViewportBottomHud: React.FC<ViewportBottomHudProps> = ({
                   showLower: !prev.showLower,
                 }))
               }
-              className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors flex items-center gap-1 ${
+              className={`px-2 py-1 sm:py-0.5 rounded text-[11px] font-medium transition-colors flex items-center gap-1 ${
                 settings.showLower
                   ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-200 border border-sky-500/40'
                   : 'bg-slate-100 dark:bg-slate-800/80 text-slate-400 border border-transparent'
@@ -104,13 +159,14 @@ export const ViewportBottomHud: React.FC<ViewportBottomHudProps> = ({
               ) : (
                 <EyeOff className="w-3 h-3" />
               )}
-              {tr(locale, '下顎 (L)', 'Lower (L)')}
+              <span className="sm:hidden">{tr(locale, '下顎', 'L')}</span>
+              <span className="hidden sm:inline">{tr(locale, '下顎 (L)', 'Lower (L)')}</span>
             </button>
             <button
               type="button"
               data-testid="viewport-hud-toggle"
               onClick={() => setHudCollapsed((v) => !v)}
-              className="p-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 transition-colors"
+              className="p-1.5 sm:p-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 transition-colors"
               title={
                 hudCollapsed
                   ? tr(locale, '展開 3D 浮動控制面板', 'Expand 3D HUD Controls')
@@ -345,8 +401,8 @@ export const ViewportBottomHud: React.FC<ViewportBottomHudProps> = ({
         )}
       </div>
 
-      {/* Real-time CAD Mesh & System Stats Badge */}
-      <div className="hidden sm:flex items-center gap-3 px-3 py-1.5 bg-white/90 dark:bg-[#090d16]/80 border border-slate-200 dark:border-slate-800/80 rounded-md text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums shadow-sm">
+      {/* Real-time CAD Mesh & System Stats Badge (Desktop/Large Tablet only, keeps foldable & phone landscape clear) */}
+      <div className="hidden lg:flex [@media(max-height:500px)]:hidden items-center gap-3 px-3 py-1.5 bg-white/90 dark:bg-[#090d16]/80 border border-slate-200 dark:border-slate-800/80 rounded-md text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums shadow-sm">
         <span>
           {tr(locale, '上顎', 'Maxilla')}:{' '}
           <strong className="text-slate-800 dark:text-slate-200 font-semibold">

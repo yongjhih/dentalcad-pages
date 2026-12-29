@@ -105,7 +105,7 @@ export const MandibularJoystickBar: React.FC<MandibularJoystickBarProps> = ({
   );
 
   return (
-    <div className="absolute top-20 sm:top-24 left-2.5 sm:left-4 z-30 flex flex-col items-center gap-3 bg-white/95 dark:bg-[#0f172a]/95 border border-slate-200 dark:border-slate-800 p-2 sm:p-2.5 rounded-xl backdrop-blur shadow-xl">
+    <div className="hidden lg:flex [@media(max-height:560px)]:hidden absolute top-24 left-4 z-30 flex-col items-center gap-3 bg-white/95 dark:bg-[#0f172a]/95 border border-slate-200 dark:border-slate-800 p-2.5 rounded-xl backdrop-blur shadow-xl">
       {/* Play / Pause Toggle Button */}
       <button
         type="button"

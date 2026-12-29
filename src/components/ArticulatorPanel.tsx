@@ -178,11 +178,11 @@ export const ArticulatorPanel: React.FC<ArticulatorPanelProps> = ({
   }, [trajectorySamples]);
 
   return (
-    <div className="space-y-6 text-xs text-slate-700 dark:text-slate-300">
+    <div className="space-y-4 sm:space-y-6 text-xs text-slate-700 dark:text-slate-300">
       {/* 1. Virtual Articulator Mode & Playback */}
-      <div className="space-y-3">
+      <div className="space-y-2 sm:space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+          <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 sm:gap-2">
             <Activity className="w-4 h-4 text-sky-500 dark:text-sky-400" />
             <span>
               {tr(
@@ -192,12 +192,12 @@ export const ArticulatorPanel: React.FC<ArticulatorPanelProps> = ({
               )}
             </span>
           </h2>
-          <span className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-600 dark:text-sky-300 border border-sky-500/30 font-mono text-[10px]">
+          <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-sky-500/10 text-sky-600 dark:text-sky-300 border border-sky-500/30 font-mono text-[10px]">
             6-DOF Kinematics
           </span>
         </div>
 
-        {/* 7 Movement Modes Grid (Including Compound Mixed Strokes) */}
+        {/* 7 Movement Modes Grid (Compact on phones so slider & modes both appear above the fold) */}
         <div
           className="grid grid-cols-2 gap-1.5"
           role="group"
@@ -224,7 +224,7 @@ export const ArticulatorPanel: React.FC<ArticulatorPanelProps> = ({
                     updateArticulator({ mode: m.id });
                   }
                 }}
-                className={`p-2 rounded-lg border text-left transition-colors ${
+                className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
                   isCompound ? 'col-span-2 ' : ''
                 }${
                   active
@@ -240,7 +240,7 @@ export const ArticulatorPanel: React.FC<ArticulatorPanelProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                <div className="hidden sm:block text-[10px] text-slate-500 dark:text-slate-400 truncate">
                   {m.sub}
                 </div>
               </button>

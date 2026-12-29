@@ -125,6 +125,7 @@ export interface SegmentedToothInfo {
   zCervical: number;
   zOcclusal: number;
   presentInBaseline: boolean;
+  enamelShadeHex?: string;
 }
 
 export interface NativeToothEditOperation {
@@ -132,6 +133,8 @@ export interface NativeToothEditOperation {
   deleted: boolean;
   offsetMm: Point3D;
   rotationDeg: number;
+  tipDeg?: number; // Orthodontic mesiodistal angulation (近遠中軸傾)
+  torqueDeg?: number; // Orthodontic buccolingual inclination (頰舌向轉矩)
   scale: number;
 }
 
@@ -149,7 +152,10 @@ export interface PlacedLibraryTooth {
   labelEn: string;
   position: Point3D;
   rotationDeg: number;
+  tipDeg?: number; // Orthodontic mesiodistal angulation (近遠中軸傾)
+  torqueDeg?: number; // Orthodontic buccolingual inclination (頰舌向轉矩)
   scale: number;
+  shadeHex?: string; // Auto-matched adjacent enamel shade or VITA shade hex
   emergenceProfile?: EmergenceProfileType;
   subgingivalDepthMm?: number;
   gingivalAdaptation?: number;
@@ -162,7 +168,10 @@ export interface CopiedToothClipboard {
   isUpper: boolean;
   sourceFdi?: FdiToothNumber;
   rotationDeg: number;
+  tipDeg?: number;
+  torqueDeg?: number;
   scale: number;
+  shadeHex?: string;
   emergenceProfile?: EmergenceProfileType;
   subgingivalDepthMm?: number;
   gingivalAdaptation?: number;

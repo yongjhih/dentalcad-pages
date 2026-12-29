@@ -11,6 +11,7 @@ import {
 import {
   DEFAULT_MODEL_EDIT_SETTINGS,
   TOOTH_LIBRARY_ITEMS,
+  VITA_TOOTH_SHADE_PRESETS,
   UPPER_FDI_ORDER,
   LOWER_FDI_ORDER,
   FDI_ARCH_SEEDS,
@@ -23,6 +24,7 @@ import {
   autoAddMatchingTooth,
   copySelectedTooth,
   pasteToothFromClipboard,
+  sampleAdjacentToothShadeHex,
 } from '../utils/modelEditor';
 import { tr } from '../utils/i18n';
 import {
@@ -405,6 +407,11 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
     }
 
     const newId = `lib-${morphology}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const matchedShadeHex = sampleAdjacentToothShadeHex(
+      segmentedTeeth,
+      selectedNative?.fdi || selectedPlaced?.fdiHint,
+      targetIsUpper
+    );
     const newTooth: PlacedLibraryTooth = {
       id: newId,
       labelZh: `${targetIsUpper ? '上顎' : '下顎'} ${libMeta.titleZh}`,
@@ -414,7 +421,10 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
       fdiHint: selectedNative?.fdi,
       position: spawnPos,
       rotationDeg: spawnRotDeg,
+      tipDeg: 0,
+      torqueDeg: 0,
       scale: 1.0,
+      shadeHex: matchedShadeHex,
       emergenceProfile: 'anatomical',
       subgingivalDepthMm: 0,
       gingivalAdaptation: 1.0,
@@ -459,7 +469,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
           {tr(locale, '患者右側 (R) ↔ 患者左側 (L)', 'Patient Right (R) ↔ Left (L)')}
         </span>
       </div>
-      <div className="grid grid-cols-7 sm:grid-cols-14 gap-1">
+      <div className="grid grid-cols-7 sm:grid-cols-14 gap-1.5 sm:gap-1">
         {fdiList.map((fdi) => {
           const seg = segmentedTeeth.find((t) => t.fdi === fdi);
           const edit = modelEdit.nativeEdits[fdi];
@@ -474,6 +484,8 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                   Math.abs(edit.offsetMm.y) > 0.05 ||
                   Math.abs(edit.offsetMm.z) > 0.05 ||
                   Math.abs(edit.rotationDeg) > 0.5 ||
+                  Math.abs(edit.tipDeg || 0) > 0.5 ||
+                  Math.abs(edit.torqueDeg || 0) > 0.5 ||
                   Math.abs(edit.scale - 1) > 0.02)
             );
           const isMissingBaseline = seg ? !seg.presentInBaseline : false;
@@ -506,7 +518,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                   ? `#${fdi} ${tr(locale, seg.labelZh, seg.labelEn)}`
                   : `#${fdi}`
               }
-              className={`py-1.5 px-0.5 rounded border text-[11px] font-mono text-center transition-all ${btnStyle}`}
+              className={`py-2 sm:py-1.5 px-0.5 rounded-md sm:rounded border text-xs sm:text-[11px] font-mono text-center transition-all ${btnStyle}`}
             >
               {fdi}
             </button>
@@ -529,22 +541,28 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
   const currentRot = selectedPlaced
     ? selectedPlaced.rotationDeg
     : activeNativeEdit?.rotationDeg || 0;
+  const currentTip = selectedPlaced
+    ? selectedPlaced.tipDeg || 0
+    : activeNativeEdit?.tipDeg || 0;
+  const currentTorque = selectedPlaced
+    ? selectedPlaced.torqueDeg || 0
+    : activeNativeEdit?.torqueDeg || 0;
   const currentScale = selectedPlaced
     ? selectedPlaced.scale
     : activeNativeEdit?.scale || 1;
 
   return (
-    <div data-testid="model-editor-panel" className="space-y-4">
-      {/* Header & Master Enable Toggle */}
-      <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-sm space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+    <div data-testid="model-editor-panel" className="space-y-2.5 sm:space-y-4">
+      {/* Header & Master Enable Toggle (Sleek single-row strip on phones so 28-FDI odontogram appears above the fold!) */}
+      <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-xl p-2 sm:p-4 shadow-sm space-y-2 sm:space-y-3">
+        <div className="hidden sm:flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-violet-500/10 dark:bg-violet-500/20 border border-violet-500/30 flex items-center justify-center text-violet-600 dark:text-violet-400 flex-shrink-0">
               <Wand2 className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+                <span className="truncate">
                   {tr(
                     locale,
                     '3D 齒列模型互動編輯器',
@@ -552,7 +570,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                   )}
                 </span>
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="hidden lg:block text-xs text-slate-500 dark:text-slate-400">
                 {tr(
                   locale,
                   '具備真正「牙齒物件」與「牙齦基底」分離架構，支援 28 顆 FDI 牙齒點選、剛體搬移、拔牙齒槽脊癒合、複製貼上與 3D 牙齒庫排牙，無拉扯破圖',
@@ -566,7 +584,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
             type="button"
             data-testid="model-editor-enable-toggle"
             onClick={handleToggleEnabled}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all flex-shrink-0 ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all flex-shrink-0 whitespace-nowrap ${
               modelEdit.enabled
                 ? 'bg-violet-600 hover:bg-violet-500 text-white shadow-sm'
                 : 'bg-slate-100 dark:bg-slate-800 hover:bg-violet-500/10 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
@@ -575,15 +593,15 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
             <Sparkles className="w-3.5 h-3.5" />
             <span>
               {modelEdit.enabled
-                ? tr(locale, '編輯中 (已啟用)', 'Editor Active')
-                : tr(locale, '啟用 3D 編輯', 'Enable 3D Editor')}
+                ? tr(locale, '編輯中', 'Active')
+                : tr(locale, '啟用編輯', 'Enable')}
             </span>
           </button>
         </div>
 
         {/* Interactive Mode Switcher & Reset/Export Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
-          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-950 p-1 rounded-lg border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:pt-2 sm:border-t border-slate-100 dark:border-slate-800/80">
+          <div className="hidden sm:flex items-center gap-1 bg-slate-100 dark:bg-slate-950 p-1 rounded-lg border border-slate-200 dark:border-slate-800">
             <button
               type="button"
               data-testid="editor-tool-select-btn"
@@ -597,7 +615,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                   },
                 }))
               }
-              className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors ${
+              className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
                 modelEdit.toolMode === 'select'
                   ? 'bg-violet-600 text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -620,7 +638,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                   },
                 }))
               }
-              className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors ${
+              className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
                 modelEdit.toolMode === 'drag'
                   ? 'bg-violet-600 text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -631,14 +649,27 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto no-scrollbar">
+            {/* Compact Mobile Master Toggle inline with Export/Undo */}
+            <button
+              type="button"
+              onClick={handleToggleEnabled}
+              className={`sm:hidden px-2.5 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1 transition-all flex-shrink-0 whitespace-nowrap ${
+                modelEdit.enabled
+                  ? 'bg-violet-600 text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>{modelEdit.enabled ? tr(locale, '編輯中', 'Active') : tr(locale, '啟用', 'On')}</span>
+            </button>
             {onExportEditedStl && (
               <>
                 <button
                   type="button"
                   data-testid="editor-export-upper-stl-btn"
                   onClick={() => onExportEditedStl(true)}
-                  className="px-2.5 py-1 rounded text-[11px] font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30 flex items-center gap-1 transition-colors"
+                  className="px-2.5 py-1.5 sm:py-1 rounded text-[11px] font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30 flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-colors"
                 >
                   <Download className="w-3 h-3" />
                   <span>{tr(locale, '匯出上顎 STL', 'Export Upper STL')}</span>
@@ -647,7 +678,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                   type="button"
                   data-testid="editor-export-lower-stl-btn"
                   onClick={() => onExportEditedStl(false)}
-                  className="px-2.5 py-1 rounded text-[11px] font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30 flex items-center gap-1 transition-colors"
+                  className="px-2.5 py-1.5 sm:py-1 rounded text-[11px] font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30 flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-colors"
                 >
                   <Download className="w-3 h-3" />
                   <span>{tr(locale, '匯出下顎 STL', 'Export Lower STL')}</span>
@@ -661,7 +692,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
               onClick={handleUndo}
               disabled={!canUndo(modelEdit)}
               title={tr(locale, '復原 (⌘Z / Ctrl+Z)', 'Undo (⌘Z / Ctrl+Z)')}
-              className="px-2.5 py-1 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 flex items-center gap-1 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+              className="px-2.5 py-1.5 sm:py-1 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
             >
               <Undo2 className="w-3 h-3" />
               <span>{tr(locale, '復原', 'Undo')}</span>
@@ -672,7 +703,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
               onClick={handleRedo}
               disabled={!canRedo(modelEdit)}
               title={tr(locale, '重做 (⌘⇧Z / Ctrl+Shift+Z / Ctrl+Y)', 'Redo (⌘⇧Z / Ctrl+Shift+Z / Ctrl+Y)')}
-              className="px-2.5 py-1 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 flex items-center gap-1 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+              className="px-2.5 py-1.5 sm:py-1 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
             >
               <Redo2 className="w-3 h-3" />
               <span>{tr(locale, '重做', 'Redo')}</span>
@@ -682,7 +713,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
               type="button"
               data-testid="editor-reset-all-btn"
               onClick={handleResetAll}
-              className="px-2.5 py-1 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-rose-500/15 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 border border-slate-200 dark:border-slate-700 flex items-center gap-1 transition-colors"
+              className="px-2.5 py-1.5 sm:py-1 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-rose-500/15 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 border border-slate-200 dark:border-slate-700 flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{tr(locale, '全部還原', 'Reset All')}</span>
@@ -704,21 +735,21 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
               )}
             </span>
           </h3>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
             <span
-              className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1"
+              className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1 whitespace-nowrap flex-shrink-0"
               title={tr(
                 locale,
                 '以臨床照片貼圖與牙釉質色彩特徵導引牙位校準及邊界分割',
                 'Calibrated with clinical photo textures and optical enamel probability'
               )}
             >
-              <Sparkles className="w-2.5 h-2.5 text-emerald-500" />
-              {tr(locale, '貼圖色彩導引', 'Texture-Guided')}
+              <Sparkles className="w-2.5 h-2.5 text-emerald-500 flex-shrink-0" />
+              <span className="sm:hidden">{tr(locale, '色彩導引', 'Guided')}</span>
+              <span className="hidden sm:inline">{tr(locale, '貼圖色彩導引', 'Texture-Guided')}</span>
             </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              {segmentedTeeth.filter((t) => t.presentInBaseline).length} / 28{' '}
-              {tr(locale, '顆原生牙位', 'Teeth Detected')}
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap">
+              {segmentedTeeth.filter((t) => t.presentInBaseline).length}/28
             </span>
           </div>
         </div>
@@ -953,6 +984,8 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                               deleted: false,
                               offsetMm: { x: 0, y: 0, z: 0 },
                               rotationDeg: 0,
+                              tipDeg: 0,
+                              torqueDeg: 0,
                               scale: 1,
                             },
                           },
@@ -1081,7 +1114,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
               />
             </div>
 
-            {/* Rotation & Scale */}
+            {/* Orthodontic 3-Axis Angulation (Rotation / Tip / Torque) & Scale */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div className="space-y-1">
                 <div className="flex justify-between text-xs">
@@ -1097,7 +1130,7 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                   data-testid="editor-slider-rotation"
                   min={-180}
                   max={180}
-                  step={2}
+                  step={1}
                   value={currentRot}
                   onPointerDown={handleSliderPointerDown}
                   onChange={(e) => {
@@ -1140,7 +1173,146 @@ export const ModelEditorPanel: React.FC<ModelEditorPanelProps> = ({
                   className="w-full accent-violet-600"
                 />
               </div>
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    {tr(locale, '近遠中軸傾 (Tip)', 'Mesiodistal Tip (°)')}
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-violet-600 dark:text-violet-400">
+                    {currentTip > 0 ? '+' : ''}
+                    {Math.round(currentTip)}°
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  data-testid="editor-slider-tip"
+                  min={-35}
+                  max={35}
+                  step={1}
+                  value={currentTip}
+                  onPointerDown={handleSliderPointerDown}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    if (selectedPlaced) {
+                      updateSelectedPlacedTooth((p) => ({ ...p, tipDeg: val }));
+                    } else {
+                      updateSelectedNativeEdit((op) => ({ ...op, tipDeg: val }));
+                    }
+                  }}
+                  className="w-full accent-violet-600"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    {tr(locale, '頰舌向轉矩 (Torque)', 'Buccolingual Torque (°)')}
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-violet-600 dark:text-violet-400">
+                    {currentTorque > 0 ? '+' : ''}
+                    {Math.round(currentTorque)}°
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  data-testid="editor-slider-torque"
+                  min={-35}
+                  max={35}
+                  step={1}
+                  value={currentTorque}
+                  onPointerDown={handleSliderPointerDown}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    if (selectedPlaced) {
+                      updateSelectedPlacedTooth((p) => ({ ...p, torqueDeg: val }));
+                    } else {
+                      updateSelectedNativeEdit((op) => ({ ...op, torqueDeg: val }));
+                    }
+                  }}
+                  className="w-full accent-violet-600"
+                />
+              </div>
             </div>
+
+            {/* Natural Enamel Shade Matcher (Active for Placed Tooth Objects) */}
+            {selectedPlaced && (
+              <div
+                data-testid="tooth-shade-section"
+                className="mt-3 pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-slate-400/60 inline-block shadow-inner"
+                      style={{ backgroundColor: selectedPlaced.shadeHex || '#e2d7c2' }}
+                    />
+                    {tr(locale, '牙冠色澤 (自動鄰牙配色)', 'Crown Shade (Adjacent Match)')}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="shade-auto-match-btn"
+                    onClick={() => {
+                      const autoHex = sampleAdjacentToothShadeHex(
+                        segmentedTeeth,
+                        selectedPlaced.fdiHint,
+                        selectedPlaced.isUpper
+                      );
+                      handleSliderPointerDown();
+                      updateSelectedPlacedTooth((p) => ({ ...p, shadeHex: autoHex }));
+                    }}
+                    className="text-[11px] px-2 py-0.5 rounded bg-violet-500/10 hover:bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-500/30 font-medium transition-colors"
+                  >
+                    {tr(locale, '自動吸取鄰牙色澤', 'Match Adjacent')}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {VITA_TOOTH_SHADE_PRESETS.map((preset) => {
+                    const active =
+                      (selectedPlaced.shadeHex || '#e2d7c2').toLowerCase() ===
+                      preset.hex.toLowerCase();
+                    return (
+                      <button
+                        key={preset.code}
+                        type="button"
+                        data-testid={`shade-preset-${preset.code}`}
+                        onClick={() => {
+                          handleSliderPointerDown();
+                          updateSelectedPlacedTooth((p) => ({ ...p, shadeHex: preset.hex }));
+                        }}
+                        title={tr(locale, preset.labelZh, preset.labelEn)}
+                        className={`px-2 py-1 rounded-md text-[10px] font-mono flex items-center gap-1.5 border transition-all ${
+                          active
+                            ? 'border-violet-500 ring-1 ring-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300 font-bold'
+                            : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 hover:border-violet-400'
+                        }`}
+                      >
+                        <span
+                          className="w-3 h-3 rounded-full border border-black/20 inline-block"
+                          style={{ backgroundColor: preset.hex }}
+                        />
+                        {preset.code}
+                      </button>
+                    );
+                  })}
+                  <label
+                    className="flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 cursor-pointer text-[10px] text-slate-600 dark:text-slate-300"
+                    title={tr(locale, '自訂牙冠色碼', 'Custom Shade Color')}
+                  >
+                    <input
+                      type="color"
+                      data-testid="shade-custom-picker"
+                      value={selectedPlaced.shadeHex || '#e2d7c2'}
+                      onChange={(e) => {
+                        updateSelectedPlacedTooth((p) => ({ ...p, shadeHex: e.target.value }));
+                      }}
+                      className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer"
+                    />
+                    <span>{tr(locale, '自訂', 'Custom')}</span>
+                  </label>
+                </div>
+              </div>
+            )}
 
             {/* Emergence Profile & Gingival Tissue Fusion Controls (Active for Placed Tooth Objects) */}
             {selectedPlaced && (

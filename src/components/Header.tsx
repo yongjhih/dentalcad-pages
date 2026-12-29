@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Shield,
   ShieldAlert,
@@ -12,6 +12,8 @@ import {
   Sparkles,
   BookOpen,
   Wand2,
+  MoreHorizontal,
+  X,
 } from 'lucide-react';
 import { DentalCaseBundle, ThemeMode, LocaleMode } from '../types/dental';
 import { getDisplayMetadata } from '../utils/anonymize';
@@ -51,23 +53,23 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenEditor,
 }) => {
   const bundleInputRef = useRef<HTMLInputElement>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { assets } = activeCase;
   const displayMeta = getDisplayMetadata(activeCase.metadata, anonymizePatient);
 
   return (
-    <header className="min-h-12 sm:min-h-14 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#090d16] px-2 sm:px-4 py-1.5 flex flex-wrap items-center justify-between flex-shrink-0 z-20 gap-x-2 gap-y-1.5 transition-colors">
+    <header className="relative min-h-11 sm:min-h-14 pt-safe border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#090d16] px-2 sm:px-4 py-1.5 flex flex-nowrap sm:flex-wrap items-center justify-between flex-shrink-0 z-40 gap-x-1.5 sm:gap-x-2 gap-y-1.5 transition-colors">
       {/* Brand & Dynamic Case Selector */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 overflow-hidden">
         <div className="flex items-center gap-1.5 flex-shrink-0">
-          <div className="w-6 h-6 sm:w-7 sm:h-7 rounded bg-sky-500/15 dark:bg-sky-950/80 border border-sky-500/40 dark:border-sky-800/70 flex items-center justify-center text-sky-600 dark:text-sky-400 font-mono text-[10px] sm:text-[11px] font-bold">
+          <div className="w-7 h-7 rounded-md bg-sky-500/15 dark:bg-sky-950/80 border border-sky-500/40 dark:border-sky-800/70 flex items-center justify-center text-sky-600 dark:text-sky-400 font-mono text-[10px] sm:text-[11px] font-bold">
             CAD
           </div>
-          <div className="flex flex-col leading-none">
+          <div className="hidden sm:flex flex-col leading-none">
             <span className="font-semibold text-slate-900 dark:text-slate-100 text-xs sm:text-sm tracking-tight whitespace-nowrap">
-              <span className="sm:hidden">DentalCAD</span>
-              <span className="hidden sm:inline">DentalCAD Pages</span>
+              DentalCAD Pages
             </span>
-            <span className="hidden md:inline text-[10px] font-mono text-slate-500 dark:text-slate-400">
+            <span className="hidden lg:inline text-[10px] font-mono text-slate-500 dark:text-slate-400">
               3D Dental Workstation
             </span>
           </div>
@@ -76,12 +78,12 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="h-4 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block flex-shrink-0" />
 
         {/* Case Switcher Dropdown (Focused on Order ID & Procedure, not Patient Name) */}
-        <div className="relative flex items-center min-w-0 flex-1 max-w-[140px] sm:max-w-[220px] md:max-w-xs">
+        <div className="relative flex items-center min-w-0 flex-1 max-w-[190px] sm:max-w-[220px] md:max-w-xs">
           <select
             aria-label={tr(locale, '選擇臨床案例', 'Select clinical case')}
             value={activeCase.id}
             onChange={(e) => onSelectCase(e.target.value)}
-            className="appearance-none w-full min-w-0 truncate bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-700 text-xs text-slate-800 dark:text-slate-200 font-mono rounded pl-2 pr-5 py-1 cursor-pointer transition-colors tabular-nums"
+            className="appearance-none w-full min-w-0 truncate bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-700 text-xs text-slate-800 dark:text-slate-200 font-mono rounded-md pl-2 pr-5 py-1.5 sm:py-1 cursor-pointer transition-colors tabular-nums"
           >
             {cases.map((c) => (
               <option key={c.id} value={c.id}>
@@ -102,21 +104,21 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Actions: Clear Saved (when custom), Load, Anonymize Toggle, PDF, Locale, Theme & GitHub */}
-      <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0 ml-auto">
+      {/* Actions: Slim single-row on phones (Load + AI + More Menu); full toolbar on sm+ tablets/foldables/desktop */}
+      <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0 justify-end">
         {activeCase.source === 'custom' && onDeleteCustomCase && (
           <button
             type="button"
             data-testid="header-clear-saved-btn"
             onClick={() => onDeleteCustomCase(activeCase.id)}
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs bg-red-100 dark:bg-red-950/50 hover:bg-red-200 dark:hover:bg-red-900/70 border border-red-300 dark:border-red-800/60 text-red-600 dark:text-red-300 transition-colors whitespace-nowrap flex-shrink-0"
+            className="hidden sm:flex items-center gap-1 px-2 py-1 rounded text-xs bg-red-100 dark:bg-red-950/50 hover:bg-red-200 dark:hover:bg-red-900/70 border border-red-300 dark:border-red-800/60 text-red-600 dark:text-red-300 transition-colors whitespace-nowrap flex-shrink-0"
             title={tr(locale, '清除此案例存檔', 'Clear saved case')}
           >
             <Trash2 className="w-3.5 h-3.5 flex-shrink-0" />
             <span>{tr(locale, '清除存檔', 'Clear Saved')}</span>
           </button>
         )}
-        {/* Load External Case Bundle Button (Mobile-friendly with visible label) */}
+        {/* Load External Case Bundle Button */}
         <input
           ref={bundleInputRef}
           data-testid="header-file-input"
@@ -135,7 +137,7 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           data-testid="header-upload-btn"
           onClick={() => bundleInputRef.current?.click()}
-          className="flex items-center space-x-1.5 px-2.5 py-1.5 sm:py-1 rounded text-xs bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition-colors font-medium"
+          className="flex items-center space-x-1 sm:space-x-1.5 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-md sm:rounded text-xs bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition-colors font-medium whitespace-nowrap flex-shrink-0"
           title={tr(
             locale,
             '選擇 .zip 壓縮檔或 STL / XML / JPG / PDF 口掃檔案加載',
@@ -143,15 +145,15 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         >
           <Upload className="w-3.5 h-3.5 flex-shrink-0" />
-          <span>{tr(locale, '加載', 'Load')}</span>
+          <span className="hidden xs:inline sm:inline">{tr(locale, '加載', 'Load')}</span>
         </button>
 
-        {/* Privacy Anonymize Toggle (Default Active) */}
+        {/* Privacy Anonymize Toggle (Inline on sm+, inside More Menu on phones) */}
         <button
           type="button"
           data-testid="header-privacy-toggle-btn"
           onClick={onToggleAnonymize}
-          className={`flex items-center space-x-1 sm:space-x-1.5 px-2 sm:px-2.5 py-1 rounded text-xs transition-colors border ${
+          className={`hidden sm:flex items-center space-x-1.5 px-2.5 py-1 rounded text-xs transition-colors border flex-shrink-0 ${
             anonymizePatient
               ? 'bg-amber-500/15 dark:bg-amber-950/50 border-amber-500/40 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 hover:bg-amber-500/25 dark:hover:bg-amber-900/60'
               : 'bg-slate-100 dark:bg-slate-900 border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800'
@@ -175,7 +177,7 @@ export const Header: React.FC<HeaderProps> = ({
           ) : (
             <Shield className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
           )}
-          <span className="hidden md:inline">
+          <span className="hidden lg:inline">
             {anonymizePatient
               ? tr(locale, '匿名已啟用', 'Anonymized')
               : tr(locale, '顯示原始個資', 'Raw PHI Visible')}
@@ -206,7 +208,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             data-testid="locale-toggle-btn"
             onClick={onToggleLocale}
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-mono bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors"
+            className="hidden sm:flex items-center gap-1 px-2 py-1 rounded text-xs font-mono bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors flex-shrink-0"
             title={
               locale === 'zh-TW'
                 ? 'Switch interface language to English (EN)'
@@ -223,7 +225,7 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           data-testid="theme-toggle-btn"
           onClick={onToggleTheme}
-          className="flex items-center gap-1 px-2 py-1 rounded text-xs bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors"
+          className="hidden sm:flex items-center gap-1 px-2 py-1 rounded text-xs bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors flex-shrink-0"
           title={
             theme === 'dark'
               ? tr(locale, '切換為亮色佈景 (Light Mode)', 'Switch to Light Mode')
@@ -233,23 +235,23 @@ export const Header: React.FC<HeaderProps> = ({
           {theme === 'dark' ? (
             <>
               <Sun className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden md:inline">{tr(locale, '亮色', 'Light')}</span>
+              <span className="hidden lg:inline">{tr(locale, '亮色', 'Light')}</span>
             </>
           ) : (
             <>
               <Moon className="w-3.5 h-3.5 text-sky-600" />
-              <span className="hidden md:inline">{tr(locale, '暗色', 'Dark')}</span>
+              <span className="hidden lg:inline">{tr(locale, '暗色', 'Dark')}</span>
             </>
           )}
         </button>
 
-        {/* 3D Tooth & Model Editor Header Button */}
+        {/* 3D Tooth & Model Editor Header Button (Inline on sm+, reachable via Editor tab & 3D pill on phones) */}
         {onOpenEditor && (
           <button
             type="button"
             data-testid="header-editor-btn"
             onClick={onOpenEditor}
-            className="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white shadow-sm transition-colors whitespace-nowrap"
+            className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white shadow-sm transition-colors whitespace-nowrap flex-shrink-0"
             title={tr(
               locale,
               '開啟 3D 齒列互動編輯器（牙位辨識、拔牙癒合、拖動排牙、牙齒庫）',
@@ -257,7 +259,7 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           >
             <Wand2 className="w-3.5 h-3.5" />
-            <span className="hidden xs:inline">{tr(locale, '3D 編輯', '3D Editor')}</span>
+            <span>{tr(locale, '編輯', 'Edit')}</span>
           </button>
         )}
 
@@ -267,7 +269,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             data-testid="header-showcase-btn"
             onClick={onOpenShowcase}
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-cyan-500/15 dark:bg-cyan-950/60 hover:bg-cyan-500/25 dark:hover:bg-cyan-900/70 border border-cyan-500/40 dark:border-cyan-800/60 text-cyan-700 dark:text-cyan-300 transition-colors whitespace-nowrap"
+            className="hidden sm:flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-cyan-500/15 dark:bg-cyan-950/60 hover:bg-cyan-500/25 dark:hover:bg-cyan-900/70 border border-cyan-500/40 dark:border-cyan-800/60 text-cyan-700 dark:text-cyan-300 transition-colors whitespace-nowrap flex-shrink-0"
             title={tr(
               locale,
               '開啟功能展示與互動導覽 (Feature Showcase)',
@@ -275,17 +277,18 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           >
             <BookOpen className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-400" />
-            <span>{tr(locale, '功能介紹', 'Features')}</span>
+            <span className="lg:hidden">{tr(locale, '導覽', 'Tour')}</span>
+            <span className="hidden lg:inline">{tr(locale, '功能介紹', 'Features')}</span>
           </button>
         )}
 
-        {/* Ask AI Assistant Button (ai-proxy /v1 & MCP Pages) */}
+        {/* Ask AI Assistant Button (Always visible on all screen sizes) */}
         {onOpenAskAi && (
           <button
             type="button"
             data-testid="header-ask-ai-btn"
             onClick={onOpenAskAi}
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-emerald-500/15 dark:bg-emerald-950/60 hover:bg-emerald-500/25 dark:hover:bg-emerald-900/70 border border-emerald-500/40 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap"
+            className="flex items-center gap-1 px-2 py-1.5 sm:py-1 rounded-md sm:rounded text-xs font-medium bg-emerald-500/15 dark:bg-emerald-950/60 hover:bg-emerald-500/25 dark:hover:bg-emerald-900/70 border border-emerald-500/40 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap flex-shrink-0"
             title={tr(
               locale,
               '開啟 Ask AI 助手 (支援 local ai-proxy 與 MCP Pages)',
@@ -293,9 +296,22 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           >
             <Sparkles className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-            <span>Ask AI</span>
+            <span className="sm:hidden">AI</span>
+            <span className="hidden sm:inline">Ask AI</span>
           </button>
         )}
+
+        {/* Mobile Overflow Menu Trigger (Replaces 6 noisy header pills on phones!) */}
+        <button
+          type="button"
+          data-testid="header-mobile-menu-btn"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          aria-expanded={mobileMenuOpen}
+          aria-label={tr(locale, '更多選項', 'More options')}
+          className="flex sm:hidden items-center justify-center p-1.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors flex-shrink-0"
+        >
+          {mobileMenuOpen ? <X className="w-4 h-4" /> : <MoreHorizontal className="w-4 h-4" />}
+        </button>
 
         {/* GitHub link */}
         <a
@@ -314,6 +330,131 @@ export const Header: React.FC<HeaderProps> = ({
           </svg>
         </a>
       </div>
+      {/* Mobile Overflow Menu Popover */}
+      {mobileMenuOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-40 sm:hidden"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-hidden="true"
+          />
+          <div
+            data-testid="header-mobile-menu-popover"
+            className="sm:hidden absolute right-2 top-full mt-1.5 w-56 z-50 rounded-xl bg-white/98 dark:bg-[#0f172a]/98 border border-slate-200 dark:border-slate-800 shadow-2xl backdrop-blur-md p-1.5 space-y-1 text-xs"
+          >
+            {onOpenEditor && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenEditor();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-500/10 transition-colors"
+              >
+                <Wand2 className="w-4 h-4" />
+                <span>{tr(locale, '開啟 3D 齒列編輯器', 'Open 3D Tooth Editor')}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                onToggleAnonymize();
+                setMobileMenuOpen(false);
+              }}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <span className="flex items-center gap-2.5">
+                {anonymizePatient ? (
+                  <ShieldAlert className="w-4 h-4 text-amber-500" />
+                ) : (
+                  <Shield className="w-4 h-4 text-slate-400" />
+                )}
+                <span>{tr(locale, 'Zero-PHI 匿名保護', 'Zero-PHI Privacy')}</span>
+              </span>
+              <span className="text-[10px] font-mono text-amber-600 dark:text-amber-400">
+                {anonymizePatient ? 'ON' : 'OFF'}
+              </span>
+            </button>
+            {onToggleLocale && (
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleLocale();
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Globe className="w-4 h-4 text-sky-500" />
+                  <span>{tr(locale, '介面語系', 'Language')}</span>
+                </span>
+                <span className="text-[11px] font-mono text-slate-500">
+                  {locale === 'zh-TW' ? 'EN' : '中文'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                onToggleTheme();
+                setMobileMenuOpen(false);
+              }}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <span className="flex items-center gap-2.5">
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Moon className="w-4 h-4 text-sky-500" />
+                )}
+                <span>
+                  {theme === 'dark'
+                    ? tr(locale, '切換亮色主題', 'Light Theme')
+                    : tr(locale, '切換暗色主題', 'Dark Theme')}
+                </span>
+              </span>
+            </button>
+            {onOpenShowcase && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenShowcase();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/10 transition-colors"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>{tr(locale, '功能介紹與互動導覽', 'Feature Showcase')}</span>
+              </button>
+            )}
+            {assets.rxPdfUrl && (
+              <a
+                href={assets.rxPdfUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <FileText className="w-4 h-4 text-slate-400" />
+                <span>{tr(locale, '處方箋 PDF', 'Rx PDF')}</span>
+              </a>
+            )}
+            {activeCase.source === 'custom' && onDeleteCustomCase && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onDeleteCustomCase(activeCase.id);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{tr(locale, '清除此案例存檔', 'Clear Saved Case')}</span>
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </header>
   );
 };

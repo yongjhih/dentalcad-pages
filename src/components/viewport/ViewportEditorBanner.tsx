@@ -259,17 +259,17 @@ export const ViewportEditorBanner: React.FC<ViewportEditorBannerProps> = ({
   return (
     <div
       data-testid="viewport-editor-banner"
-      className="absolute top-[104px] left-[76px] right-2.5 sm:right-auto z-30 bg-white/95 dark:bg-[#0f172a]/95 border border-violet-500/50 rounded-lg px-2.5 py-1.5 shadow-lg flex flex-wrap items-center gap-1.5 text-xs max-w-2xl"
+      className="absolute top-[48px] sm:top-[96px] lg:top-[104px] [@media(max-height:460px)]:top-[74px] left-2 sm:left-4 lg:left-[76px] right-2 sm:right-4 xl:right-auto z-30 bg-white/92 dark:bg-[#0f172a]/90 backdrop-blur-md border border-violet-500/45 rounded-full sm:rounded-lg px-2 sm:px-2.5 py-1 sm:py-1.5 shadow-lg flex flex-nowrap xl:flex-wrap items-center justify-between sm:justify-start gap-1 sm:gap-1.5 text-xs xl:max-w-2xl overflow-x-auto no-scrollbar"
     >
-      <div className="flex items-center gap-1.5 pr-1.5 border-r border-slate-200 dark:border-slate-800">
+      <div className="hidden sm:flex items-center gap-1.5 pr-1.5 border-r border-slate-200 dark:border-slate-800 flex-shrink-0">
         <Wand2 className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 flex-shrink-0" />
-        <span className="font-semibold text-violet-700 dark:text-violet-300 whitespace-nowrap">
+        <span className="hidden xl:inline font-semibold text-violet-700 dark:text-violet-300 whitespace-nowrap">
           {tr(locale, '3D 齒列編輯模式', '3D Tooth Editor')}
         </span>
       </div>
 
       {/* Tool Mode Switcher: Select vs Drag */}
-      <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-900 p-0.5 rounded border border-slate-200 dark:border-slate-800">
+      <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-900 p-0.5 rounded border border-slate-200 dark:border-slate-800 flex-shrink-0">
         <button
           type="button"
           data-testid="viewport-editor-mode-select"
@@ -282,7 +282,7 @@ export const ViewportEditorBanner: React.FC<ViewportEditorBannerProps> = ({
               },
             }))
           }
-          className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
+          className={`px-2 py-1 sm:py-0.5 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
             modelEdit.toolMode === 'select'
               ? 'bg-violet-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -303,45 +303,56 @@ export const ViewportEditorBanner: React.FC<ViewportEditorBannerProps> = ({
               },
             }))
           }
-          className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
+          className={`px-2 py-1 sm:py-0.5 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
             modelEdit.toolMode === 'drag'
               ? 'bg-violet-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <Move className="w-3 h-3" />
-          <span>{tr(locale, '3D 拖動牙齒', 'Drag Tooth')}</span>
+          <span className="sm:hidden">{tr(locale, '拖動', 'Drag')}</span>
+          <span className="hidden sm:inline">{tr(locale, '3D 拖動牙齒', 'Drag Tooth')}</span>
         </button>
       </div>
 
       {/* Active Selected Tooth Badge */}
       <div
         data-testid="viewport-editor-selected-badge"
-        className="px-2 py-0.5 rounded bg-violet-500/10 border border-violet-500/30 text-violet-800 dark:text-violet-200 font-mono text-[11px] truncate max-w-[190px]"
+        className="px-2 py-0.5 rounded-full sm:rounded bg-violet-500/10 border border-violet-500/30 text-violet-800 dark:text-violet-200 font-mono text-[11px] truncate max-w-[96px] sm:max-w-[190px] flex-shrink-0"
       >
-        {selectedNative
-          ? `#${selectedNative.fdi} ${tr(locale, selectedNative.labelZh, selectedNative.labelEn)}`
-          : selectedPlaced
-          ? tr(locale, selectedPlaced.labelZh, selectedPlaced.labelEn)
-          : tr(locale, '點擊任意 3D 牙齒以選取/拖動', 'Click any 3D tooth to select/drag')}
+        {selectedNative ? (
+          <>
+            <span className="sm:hidden">#{selectedNative.fdi}</span>
+            <span className="hidden sm:inline">
+              {tr(locale, selectedNative.labelZh, selectedNative.labelEn)}
+            </span>
+          </>
+        ) : selectedPlaced ? (
+          tr(locale, selectedPlaced.labelZh, selectedPlaced.labelEn)
+        ) : (
+          tr(locale, '點選牙齒', 'Tap tooth')
+        )}
       </div>
 
       {/* Quick Actions for Selected Tooth */}
       {(selectedNative || selectedPlaced) && (
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 flex-shrink-0">
           <button
             type="button"
             data-testid="viewport-editor-delete-btn"
             onClick={handleToggleDeleteSelected}
             title={tr(locale, '刪除選取牙齒 (鍵盤快捷鍵：Delete / Backspace)', 'Delete selected tooth (Key: Delete / Backspace)')}
-            className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
+            className={`px-2 py-1 sm:py-0.5 rounded-full sm:rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
               isNativeDeleted
                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                 : 'bg-rose-600 hover:bg-rose-500 text-white'
             }`}
           >
             <Trash2 className="w-3 h-3" />
-            <span>
+            <span className="sm:hidden">
+              {isNativeDeleted ? tr(locale, '復原', 'Restore') : tr(locale, '刪除', 'Del')}
+            </span>
+            <span className="hidden sm:inline">
               {isNativeDeleted
                 ? tr(locale, '復原牙齒', 'Restore')
                 : tr(locale, '刪除 (Del)', 'Delete')}
@@ -353,7 +364,7 @@ export const ViewportEditorBanner: React.FC<ViewportEditorBannerProps> = ({
             data-testid="viewport-editor-copy-btn"
             onClick={handleCopySelected}
             title={tr(locale, '複製選取牙齒 (鍵盤快捷鍵：⌘C / Ctrl+C)', 'Copy tooth (Key: ⌘C / Ctrl+C)')}
-            className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 border transition-colors ${
+            className={`hidden sm:flex px-2 py-0.5 rounded text-[11px] font-medium items-center gap-1 border whitespace-nowrap transition-colors ${
               copiedFeedback
                 ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/40 shadow-sm'
                 : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'
@@ -372,7 +383,7 @@ export const ViewportEditorBanner: React.FC<ViewportEditorBannerProps> = ({
             data-testid="viewport-editor-auto-add-btn"
             onClick={handleAutoAddMatchingTooth}
             title={tr(locale, '依選取的牙齒區域自動新增對應齒形', 'Auto add matching anatomical tooth for selected area')}
-            className="px-2 py-0.5 rounded bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-medium flex items-center gap-1 shadow-sm transition-colors"
+            className="hidden sm:flex px-2 py-0.5 rounded bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-medium items-center gap-1 shadow-sm whitespace-nowrap transition-colors"
           >
             <Sparkles className="w-3 h-3" />
             <span>{tr(locale, '依位新增齒形', 'Auto Add Tooth')}</span>

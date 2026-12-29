@@ -30,6 +30,7 @@ import {
   getLibraryItemMeta,
   createModelEditSnapshot,
   pushModelEditSnapshot,
+  sampleAdjacentToothShadeHex,
 } from '../utils/modelEditor';
 import { tr } from '../utils/i18n';
 import {
@@ -75,6 +76,8 @@ import {
   Trash2,
   GitCompare,
   Wand2,
+  ChevronDown,
+  MoreHorizontal,
 } from 'lucide-react';
 
 interface DentalViewer3DProps {
@@ -171,6 +174,8 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
   const caliperGroupRef = useRef<THREE.Group | null>(null);
   const pendingCaliperPointRef = useRef<Point3D | null>(null);
   const [pendingCaliperPoint, setPendingCaliperPoint] = useState<Point3D | null>(null);
+  const [mobileCameraMenuOpen, setMobileCameraMenuOpen] = useState<boolean>(false);
+  const [mobileToolsMenuOpen, setMobileToolsMenuOpen] = useState<boolean>(false);
 
   // 3D Model Diff Ghost Overlay Meshes
   const diffUpperOverlayMeshRef = useRef<THREE.Mesh | null>(null);
@@ -182,6 +187,8 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
   const placedUpperGroupRef = useRef<THREE.Group | null>(null);
   const placedLowerGroupRef = useRef<THREE.Group | null>(null);
   const editorGizmoGroupRef = useRef<THREE.Group | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragCommitRef = useRef<(() => void) | null>(null);
   const activeToothDragRef = useRef<{
     target: SelectedToothTarget;
     isUpper: boolean;
@@ -589,28 +596,38 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
     const c = centerTarget.current;
     const pos = new THREE.Vector3();
     const up = new THREE.Vector3(0, 0, 1);
+    // On narrow portrait mobile viewports (aspect < 1.15), pull camera slightly further back
+    // so the full dental arch (#16 to #26) fits cleanly without horizontal clipping!
+    const mobileDistScale =
+      cam.aspect > 0 && cam.aspect < 1.15
+        ? Math.min(1.5, 1.18 / Math.max(0.55, cam.aspect))
+        : 1.0;
 
     switch (preset) {
       case 'front':
-        pos.set(c.x, c.y - 130, c.z);
+        pos.set(c.x, c.y - 130 * mobileDistScale, c.z);
         break;
       case 'upper':
         // Maxillary occlusal table faces -Z (downward); looking up from below at the upper biting surface
-        pos.set(c.x, c.y - 24, c.z - 135);
+        pos.set(c.x, c.y - 24 * mobileDistScale, c.z - 135 * mobileDistScale);
         break;
       case 'lower':
         // Mandibular occlusal table faces +Z (upward); looking down from above at the lower biting surface
-        pos.set(c.x, c.y - 24, c.z + 135);
+        pos.set(c.x, c.y - 24 * mobileDistScale, c.z + 135 * mobileDistScale);
         break;
       case 'right':
-        pos.set(c.x - 130, c.y, c.z);
+        pos.set(c.x - 130 * mobileDistScale, c.y, c.z);
         break;
       case 'left':
-        pos.set(c.x + 130, c.y, c.z);
+        pos.set(c.x + 130 * mobileDistScale, c.y, c.z);
         break;
       case 'isometric':
       default:
-        pos.set(c.x - 75, c.y - 95, c.z + 65);
+        pos.set(
+          c.x - 75 * mobileDistScale,
+          c.y - 95 * mobileDistScale,
+          c.z + 65 * mobileDistScale
+        );
         break;
     }
 
@@ -1722,24 +1739,47 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
       hasDraggedRef.current = true;
     }
 
+    const scheduleDragStateCommit = (commitFn: () => void) => {
+      pendingDragCommitRef.current = commitFn;
+      if (dragRafRef.current === null) {
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          const fn = pendingDragCommitRef.current;
+          pendingDragCommitRef.current = null;
+          if (fn) fn();
+        });
+      }
+    };
+
     if (dragState.target.kind === 'placed' && dragState.target.placedId) {
       const placedId = dragState.target.placedId;
       const nextX = Math.max(-40, Math.min(40, Number((dragState.initialPosOrOffset.x + dx).toFixed(2))));
       const nextY = Math.max(-55, Math.min(25, Number((dragState.initialPosOrOffset.y + dy).toFixed(2))));
       const nextZ = Math.max(-25, Math.min(25, Number((dragState.initialPosOrOffset.z + dz).toFixed(2))));
-      onSettingsChange((prev) => {
-        const cur = prev.modelEdit || DEFAULT_MODEL_EDIT_SETTINGS;
-        return {
-          ...prev,
-          modelEdit: {
-            ...cur,
-            placedTeeth: cur.placedTeeth.map((p) =>
-              p.id === placedId
-                ? { ...p, position: { ...p.position, x: nextX, y: nextY, z: nextZ } }
-                : p
-            ),
-          },
-        };
+      // Immediate 0-latency GPU position update for locked 60 FPS drag feel
+      const grp = dragState.isUpper ? placedUpperGroupRef.current : placedLowerGroupRef.current;
+      const mesh = grp?.children.find((c) => c.userData?.placedToothId === placedId);
+      if (mesh) {
+        const subOff =
+          (dragState.isUpper ? 1 : -1) *
+          (settings.modelEdit?.placedTeeth.find((p) => p.id === placedId)?.subgingivalDepthMm || 0);
+        mesh.position.set(nextX, nextY, nextZ + subOff);
+      }
+      scheduleDragStateCommit(() => {
+        onSettingsChange((prev) => {
+          const cur = prev.modelEdit || DEFAULT_MODEL_EDIT_SETTINGS;
+          return {
+            ...prev,
+            modelEdit: {
+              ...cur,
+              placedTeeth: cur.placedTeeth.map((p) =>
+                p.id === placedId
+                  ? { ...p, position: { ...p.position, x: nextX, y: nextY, z: nextZ } }
+                  : p
+              ),
+            },
+          };
+        });
       });
     } else if (dragState.target.kind === 'native' && dragState.target.fdi) {
       const fdi = dragState.target.fdi;
@@ -1755,38 +1795,58 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
         -12,
         Math.min(12, Number((dragState.initialPosOrOffset.z + dz).toFixed(2)))
       );
-      onSettingsChange((prev) => {
-        const cur = prev.modelEdit || DEFAULT_MODEL_EDIT_SETTINGS;
-        const prevOp = cur.nativeEdits[fdi] || {
-          fdi,
-          deleted: false,
-          offsetMm: { x: 0, y: 0, z: 0 },
-          rotationDeg: 0,
-          scale: 1,
-        };
-        return {
-          ...prev,
-          modelEdit: {
-            ...cur,
-            nativeEdits: {
-              ...cur.nativeEdits,
-              [fdi]: {
-                ...prevOp,
-                offsetMm: {
-                  ...prevOp.offsetMm,
-                  x: nextX,
-                  y: nextY,
-                  z: nextZ,
+      // Immediate 0-latency GPU position update for locked 60 FPS drag feel
+      const grp = dragState.isUpper ? nativeUpperGroupRef.current : nativeLowerGroupRef.current;
+      const seg = segmentedTeeth.find((t) => t.fdi === fdi);
+      const mesh = grp?.children.find((c) => c.userData?.fdi === fdi);
+      if (mesh && seg) {
+        mesh.position.set(seg.center.x + nextX, seg.center.y + nextY, seg.center.z + nextZ);
+      }
+      scheduleDragStateCommit(() => {
+        onSettingsChange((prev) => {
+          const cur = prev.modelEdit || DEFAULT_MODEL_EDIT_SETTINGS;
+          const prevOp = cur.nativeEdits[fdi] || {
+            fdi,
+            deleted: false,
+            offsetMm: { x: 0, y: 0, z: 0 },
+            rotationDeg: 0,
+            tipDeg: 0,
+            torqueDeg: 0,
+            scale: 1,
+          };
+          return {
+            ...prev,
+            modelEdit: {
+              ...cur,
+              nativeEdits: {
+                ...cur.nativeEdits,
+                [fdi]: {
+                  ...prevOp,
+                  offsetMm: {
+                    ...prevOp.offsetMm,
+                    x: nextX,
+                    y: nextY,
+                    z: nextZ,
+                  },
                 },
               },
             },
-          },
-        };
+          };
+        });
       });
     }
   };
 
   const handleViewportPointerUp = () => {
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    if (pendingDragCommitRef.current) {
+      const fn = pendingDragCommitRef.current;
+      pendingDragCommitRef.current = null;
+      fn();
+    }
     if (activeToothDragRef.current) {
       if (hasDraggedRef.current && dragStartSnapshotRef.current) {
         const snap = dragStartSnapshotRef.current;
@@ -1885,14 +1945,30 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
         }
 
         const newId = `drop-${meta.morphology}-${Date.now()}`;
+        const nearestArchTooth = segmentedTeeth
+          .filter((t) => t.isUpper === dropIsUpper)
+          .sort(
+            (a, b) =>
+              Math.hypot(a.center.x - dropPos.x, a.center.y - dropPos.y) -
+              Math.hypot(b.center.x - dropPos.x, b.center.y - dropPos.y)
+          )[0];
+        const matchedShadeHex = sampleAdjacentToothShadeHex(
+          segmentedTeeth,
+          nearestArchTooth?.fdi,
+          dropIsUpper
+        );
         const newTooth: PlacedLibraryTooth = {
           id: newId,
           labelZh: `${dropIsUpper ? '上顎' : '下顎'} ${meta.titleZh}`,
           labelEn: `${dropIsUpper ? 'Upper' : 'Lower'} ${meta.titleEn}`,
           morphology: meta.morphology,
           isUpper: dropIsUpper,
+          fdiHint: nearestArchTooth?.fdi,
           position: dropPos,
-          rotationDeg: 0,
+          rotationDeg: nearestArchTooth ? Math.round(nearestArchTooth.angleDeg) : 0,
+          tipDeg: 0,
+          torqueDeg: 0,
+          shadeHex: matchedShadeHex,
           scale: 1.0,
         };
 
@@ -1958,7 +2034,7 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`relative w-full h-full min-h-[240px] lg:min-h-[480px] cad-grid-bg overflow-hidden select-none ${
+      className={`relative w-full h-full min-h-[240px] lg:min-h-[480px] cad-grid-bg overflow-hidden select-none touch-none ${
         settings.caliperToolActive
           ? 'cursor-crosshair'
           : settings.modelEdit?.enabled && settings.modelEdit.toolMode === 'drag'
@@ -2056,8 +2132,288 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
         </div>
       )}
 
-      {/* Floating Top Controls: Camera Presets (Horizontally scrollable on mobile) */}
-      <div className="absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-2.5 sm:right-auto z-30 flex items-center flex-nowrap sm:flex-wrap overflow-x-auto gap-1 sm:gap-1.5 bg-white/90 dark:bg-[#0f172a]/90 border border-slate-200 dark:border-slate-800 p-1 rounded-lg backdrop-blur shadow-md">
+      {/* Mobile Unified Single-Row Top Bar (<640px): Compact Camera Picker + 4 Essential Icons (Eliminates stacked 2-row clutter on phones) */}
+      <div className="flex sm:hidden absolute top-2 left-2 right-2 z-30 items-center justify-between gap-1.5 pointer-events-none">
+        {/* Left: Compact Camera View Picker */}
+        <div className="relative pointer-events-auto">
+          <button
+            type="button"
+            data-testid="mobile-camera-menu-btn"
+            onClick={() => {
+              setMobileToolsMenuOpen(false);
+              setMobileCameraMenuOpen((v) => !v);
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/92 dark:bg-[#0f172a]/88 border border-slate-200/90 dark:border-slate-800/90 backdrop-blur-md shadow-md text-xs font-medium text-slate-800 dark:text-slate-100 whitespace-nowrap"
+          >
+            <Compass className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 flex-shrink-0" />
+            <span>
+              {(
+                {
+                  front: tr(locale, '正視咬合', 'Front'),
+                  upper: tr(locale, '上顎面', 'Upper'),
+                  lower: tr(locale, '下顎面', 'Lower'),
+                  right: tr(locale, '右側頰', 'Right'),
+                  left: tr(locale, '左側頰', 'Left'),
+                  isometric: tr(locale, '立體等角', 'Iso'),
+                } as Record<CameraPreset, string>
+              )[activePreset]}
+            </span>
+            <ChevronDown className="w-3 h-3 text-slate-400" />
+          </button>
+
+          {mobileCameraMenuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-30"
+                onClick={() => setMobileCameraMenuOpen(false)}
+                aria-hidden="true"
+              />
+              <div
+                data-testid="mobile-camera-menu-popover"
+                className="absolute left-0 top-full mt-1.5 z-40 w-48 p-1.5 rounded-xl bg-white/98 dark:bg-[#0f172a]/98 border border-slate-200 dark:border-slate-800 shadow-2xl backdrop-blur-md grid grid-cols-2 gap-1"
+              >
+                {(
+                  [
+                    { id: 'front', label: tr(locale, '正視咬合', 'Front') },
+                    { id: 'upper', label: tr(locale, '上顎面', 'Upper') },
+                    { id: 'lower', label: tr(locale, '下顎面', 'Lower') },
+                    { id: 'right', label: tr(locale, '右側頰', 'Right') },
+                    { id: 'left', label: tr(locale, '左側頰', 'Left') },
+                    { id: 'isometric', label: tr(locale, '立體等角', 'Isometric') },
+                  ] as { id: CameraPreset; label: string }[]
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      onPresetSelect(preset.id);
+                      applyCameraPreset(preset.id);
+                      setMobileCameraMenuOpen(false);
+                    }}
+                    className={`px-2 py-2 rounded-lg text-xs font-medium text-center transition-colors ${
+                      activePreset === preset.id
+                        ? 'bg-sky-500 text-white shadow-sm'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Right: Sleek 4-Action Pill (Editor + Caliper + Reset + More 3D Tools) */}
+        <div className="relative pointer-events-auto flex items-center gap-0.5 bg-white/92 dark:bg-[#0f172a]/88 border border-slate-200/90 dark:border-slate-800/90 p-0.5 rounded-full backdrop-blur-md shadow-md">
+          <button
+            type="button"
+            onClick={() => {
+              onSettingsChange((prev) => {
+                const cur = prev.modelEdit || DEFAULT_MODEL_EDIT_SETTINGS;
+                const nextEnabled = !cur.enabled;
+                if (nextEnabled) onOpenEditorPanel?.();
+                return {
+                  ...prev,
+                  caliperToolActive: nextEnabled ? false : prev.caliperToolActive,
+                  modelEdit: {
+                    ...cur,
+                    enabled: nextEnabled,
+                    selectedTarget:
+                      nextEnabled && !cur.selectedTarget
+                        ? { kind: 'native', fdi: 25 }
+                        : cur.selectedTarget,
+                  },
+                };
+              });
+            }}
+            aria-label={tr(locale, '切換 3D 齒列編輯', 'Toggle 3D Tooth Editor')}
+            className={`p-1.5 rounded-full transition-colors ${
+              settings.modelEdit?.enabled
+                ? 'bg-violet-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onSettingsChange((prev) => {
+                const nextActive = !prev.caliperToolActive;
+                return {
+                  ...prev,
+                  caliperToolActive: nextActive,
+                  showMeasurements: nextActive ? true : prev.showMeasurements,
+                };
+              })
+            }
+            aria-label={tr(locale, '切換 3D 測距', 'Toggle 3D Caliper')}
+            className={`p-1.5 rounded-full transition-colors ${
+              settings.caliperToolActive
+                ? 'bg-amber-500 text-slate-950 shadow-sm'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Ruler className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleResetCamera}
+            aria-label={tr(locale, '重設視角', 'Reset camera')}
+            className="p-1.5 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="mobile-3d-tools-btn"
+            onClick={() => {
+              setMobileCameraMenuOpen(false);
+              setMobileToolsMenuOpen((v) => !v);
+            }}
+            aria-label={tr(locale, '更多 3D 工具', 'More 3D tools')}
+            className={`p-1.5 rounded-full transition-colors ${
+              mobileToolsMenuOpen
+                ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" />
+          </button>
+
+          {mobileToolsMenuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-30"
+                onClick={() => setMobileToolsMenuOpen(false)}
+                aria-hidden="true"
+              />
+              <div
+                data-testid="mobile-3d-tools-popover"
+                className="absolute right-0 top-full mt-1.5 z-40 w-48 p-1.5 rounded-xl bg-white/98 dark:bg-[#0f172a]/98 border border-slate-200 dark:border-slate-800 shadow-2xl backdrop-blur-md space-y-1 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSettingsChange((prev) => ({
+                      ...prev,
+                      articulator: {
+                        ...prev.articulator,
+                        showTrajectoryGizmo: !prev.articulator.showTrajectoryGizmo,
+                      },
+                    }));
+                    setMobileToolsMenuOpen(false);
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <span className="flex items-center gap-2">
+                    <Activity className="w-3.5 h-3.5 text-sky-500" />
+                    <span>{tr(locale, '3D 運動軌跡', 'Trajectory')}</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-sky-500">
+                    {settings.articulator.showTrajectoryGizmo ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSettingsChange((prev) => {
+                      const cur = prev.modelDiff || DEFAULT_MODEL_DIFF_SETTINGS;
+                      return { ...prev, modelDiff: { ...cur, enabled: !cur.enabled } };
+                    });
+                    setMobileToolsMenuOpen(false);
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <span className="flex items-center gap-2">
+                    <GitCompare className="w-3.5 h-3.5 text-cyan-500" />
+                    <span>{tr(locale, '3D 差異比對', '3D Diff')}</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-cyan-500">
+                    {settings.modelDiff?.enabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                {caliperMeasurements.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSettingsChange((prev) => ({
+                        ...prev,
+                        showMeasurements: prev.showMeasurements === false ? true : false,
+                      }));
+                      setMobileToolsMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-amber-600 dark:text-amber-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    {settings.showMeasurements === false ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {settings.showMeasurements === false
+                        ? tr(locale, '顯示 3D 測距', 'Show Caliper')
+                        : tr(locale, '隱藏 3D 測距', 'Hide Caliper')}
+                    </span>
+                  </button>
+                )}
+                {(caliperMeasurements.length > 0 || pendingCaliperPoint) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pendingCaliperPointRef.current = null;
+                      setPendingCaliperPoint(null);
+                      onClearCaliperMeasurements?.();
+                      setMobileToolsMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{tr(locale, '清除測距標記', 'Clear Caliper')}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCaptureScreenshot();
+                    setMobileToolsMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Camera className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{tr(locale, '截取 3D 畫面 (PNG)', 'Capture PNG')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleFullscreen();
+                    setMobileToolsMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  <span>
+                    {isFullscreen
+                      ? tr(locale, '結束全螢幕', 'Exit Fullscreen')
+                      : tr(locale, '全螢幕檢視', 'Fullscreen')}
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Floating Top Controls: Camera Presets (Tablet / Foldable / Desktop >= 640px) */}
+      <div className="hidden sm:flex absolute top-4 [@media(max-height:460px)]:top-1.5 left-4 right-4 xl:right-auto z-30 items-center flex-nowrap xl:flex-wrap overflow-x-auto no-scrollbar gap-1.5 bg-white/92 dark:bg-[#0f172a]/92 border border-slate-200 dark:border-slate-800 p-1 rounded-lg backdrop-blur shadow-md">
         <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 px-1.5 sm:px-2 py-1 flex items-center gap-1 flex-shrink-0">
           <Compass className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
           <span className="hidden xs:inline">{tr(locale, '視角', 'View')}</span>
@@ -2091,13 +2447,13 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
         ))}
       </div>
 
-      {/* Dedicated Vertical Articulation Seek Bar & Spring-Back Joystick on Left Edge */}
+      {/* Dedicated Vertical Articulation Seek Bar & Spring-Back Joystick on Left Edge (Desktop/Tablet) */}
       <MandibularJoystickBar
         settings={settings}
         onSettingsChange={onSettingsChange}
         locale={locale}
       />
-      <div className="absolute top-14 sm:top-14 right-2.5 sm:right-4 z-30 flex items-center space-x-1 sm:space-x-1.5 bg-white/90 dark:bg-[#0f172a]/90 border border-slate-200 dark:border-slate-800 p-1 rounded-lg backdrop-blur shadow-md">
+      <div className="hidden sm:flex absolute top-14 [@media(max-height:460px)]:top-[40px] right-4 z-30 items-center justify-start gap-1 overflow-x-auto no-scrollbar bg-white/92 dark:bg-[#0f172a]/92 border border-slate-200 dark:border-slate-800 p-1 rounded-lg backdrop-blur shadow-md">
         {/* Toggle Trajectory Gizmo (3D 運動軌跡與顳顎關節軸心) */}
         <button
           type="button"
@@ -2116,14 +2472,14 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
               ? tr(locale, '隱藏 3D 運動軌跡標記與顳顎關節軸心', 'Hide articulation trajectory gizmo & TMJ axis')
               : tr(locale, '顯示 3D 運動軌跡標記與顳顎關節軸心', 'Show articulation trajectory gizmo & TMJ axis')
           }
-          className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors ${
+          className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-colors ${
             settings.articulator.showTrajectoryGizmo
               ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/40 shadow-sm'
               : 'text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
           }`}
         >
           <Activity className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">
+          <span className="hidden xl:inline">
             {settings.articulator.showTrajectoryGizmo
               ? tr(locale, '運動軌跡', 'Trajectory')
               : tr(locale, '隱藏軌跡', 'Trajectory Off')}
@@ -2145,14 +2501,14 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
             })
           }
           title={tr(locale, '切換 3D 數位游標尺點選測距', 'Toggle 3D Digital Caliper')}
-          className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors ${
+          className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-colors ${
             settings.caliperToolActive
               ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Ruler className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">{tr(locale, '3D 測距', '3D Caliper')}</span>
+          <span className="hidden xl:inline">{tr(locale, '3D 測距', '3D Caliper')}</span>
         </button>
 
         {/* 3D Model Diff Quick Trigger */}
@@ -2176,14 +2532,14 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
             '切換 3D 模型差異比對 (偏差色譜圖 + 雙模型疊影)',
             'Toggle 3D Model Diff (Deviation Heatmap + Ghost Superimposition)'
           )}
-          className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors ${
+          className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-colors ${
             settings.modelDiff?.enabled
               ? 'bg-cyan-600 text-white font-semibold shadow-sm'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <GitCompare className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">{tr(locale, '3D 比對', '3D Diff')}</span>
+          <span className="hidden xl:inline">{tr(locale, '3D 比對', '3D Diff')}</span>
         </button>
 
         {/* 3D Tooth & Arch Editor Quick Trigger */}
@@ -2214,14 +2570,14 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
             '切換 3D 齒列互動編輯 (辨識牙位 / 刪除 / 複製貼上 / 牙齒庫 / 拖動牙齒)',
             'Toggle 3D Tooth Editor (Segment, Select, Delete, Copy/Paste, Library & Drag)'
           )}
-          className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors ${
+          className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-colors ${
             settings.modelEdit?.enabled
               ? 'bg-violet-600 text-white font-semibold shadow-sm'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Wand2 className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">{tr(locale, '3D 編輯', '3D Editor')}</span>
+          <span className="hidden xl:inline">{tr(locale, '3D 編輯', '3D Editor')}</span>
         </button>
 
         {/* Hide / Show 3D Caliper Measurements Toggle */}
@@ -2240,7 +2596,7 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
                 ? tr(locale, '顯示 3D 測距線與標記點', 'Show 3D measurements')
                 : tr(locale, '隱藏 3D 測距線與標記點', 'Hide 3D measurements')
             }
-            className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors ${
+            className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 whitespace-nowrap flex-shrink-0 transition-colors ${
               settings.showMeasurements === false
                 ? 'text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-200'
                 : 'text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/30'
@@ -2251,7 +2607,7 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
             ) : (
               <Eye className="w-3.5 h-3.5" />
             )}
-            <span className="hidden md:inline">
+            <span className="hidden xl:inline">
               {settings.showMeasurements === false
                 ? tr(locale, '顯示測距', 'Show Dist')
                 : tr(locale, '隱藏測距', 'Hide Dist')}
@@ -2269,10 +2625,10 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
               onClearCaliperMeasurements?.();
             }}
             title={tr(locale, '清除所有 3D 測距標記', 'Clear all 3D caliper markers')}
-            className="px-2 py-1 rounded text-xs font-medium flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition-colors"
+            className="px-2 py-1 rounded text-xs font-medium flex items-center gap-1 whitespace-nowrap flex-shrink-0 text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">{tr(locale, '清除', 'Clear')}</span>
+            <span className="hidden xl:inline">{tr(locale, '清除', 'Clear')}</span>
           </button>
         )}
 
@@ -2316,10 +2672,10 @@ export const DentalViewer3D: React.FC<DentalViewer3DProps> = ({
         locale={locale}
       />
 
-      {/* Floating Upload & Drag-and-Drop Trigger (Bottom-right on Desktop; mobile uses Header & Quick Bar so top viewport buttons never overlap) */}
+      {/* Floating Upload & Drag-and-Drop Trigger (Bottom-right on wide Desktop; compact screens use Header Load button) */}
       <label
         data-testid="viewport-upload-label"
-        className="hidden sm:flex absolute bottom-4 right-4 z-30 items-center gap-1.5 px-3 py-1.5 bg-white/95 dark:bg-[#0f172a]/95 hover:bg-sky-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-md text-[11px] font-normal text-slate-700 dark:text-slate-300 backdrop-blur shadow-sm cursor-pointer transition-colors"
+        className="hidden xl:flex absolute bottom-4 right-4 z-30 items-center gap-1.5 px-3 py-1.5 bg-white/95 dark:bg-[#0f172a]/95 hover:bg-sky-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-md text-[11px] font-normal text-slate-700 dark:text-slate-300 backdrop-blur shadow-sm cursor-pointer transition-colors"
       >
         <input
           data-testid="viewport-file-input"

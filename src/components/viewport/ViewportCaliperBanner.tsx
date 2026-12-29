@@ -33,8 +33,20 @@ export const ViewportCaliperBanner: React.FC<ViewportCaliperBannerProps> = ({
     return null;
   }
 
+  const isActivelyMeasuring = Boolean(settings.caliperToolActive || pendingCaliperPoint);
+  // Hide passive caliper summary banner when 3D Editor is active on non-desktop viewports to avoid toolbar collision
+  const showPassiveBanner = !settings.modelEdit?.enabled;
+
   return (
-    <div className="absolute top-24 sm:top-16 left-2.5 sm:left-4 z-30 bg-white/95 dark:bg-[#0f172a]/95 border border-amber-500/50 text-slate-900 dark:text-slate-100 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs flex items-center gap-2 shadow-md backdrop-blur max-w-[calc(100%-1.25rem)]">
+    <div
+      className={`${
+        isActivelyMeasuring
+          ? 'flex'
+          : showPassiveBanner
+          ? 'hidden lg:flex'
+          : 'hidden xl:flex'
+      } absolute top-[48px] sm:top-16 left-2 sm:left-4 right-2 sm:right-auto z-30 bg-white/95 dark:bg-[#0f172a]/95 border border-amber-500/50 text-slate-900 dark:text-slate-100 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs items-center gap-2 shadow-md backdrop-blur max-w-[calc(100%-1rem)]`}
+    >
       <Ruler className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
       <span className="font-medium truncate">
         {settings.caliperToolActive

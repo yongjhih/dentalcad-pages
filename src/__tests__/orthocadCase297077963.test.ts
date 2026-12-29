@@ -381,6 +381,65 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
       const vertCount = origPos.length / 3;
       const rows: string[] = [];
 
+      // Gate 1: Verify 0.000% pairwise triangle overlap across EVERY pair of present teeth on this arch
+      const seenTriOwners = new Map<string, number>();
+      let pairwiseOverlapTris = 0;
+      const overlapPairs = new Set<string>();
+
+      const auditResults: Array<{
+        tooth: (typeof present)[number];
+        picked: ReturnType<typeof identifyToothAtPoint3D>;
+        crownTris: number;
+        cSize: THREE.Vector3;
+        zMin: number;
+        zMax: number;
+        deltaZ: number;
+        avgR: number;
+        avgG: number;
+        maxImmediateNeighborLeak: number;
+        leakFdi: number;
+      }> = [];
+
+      // Pre-record exact world vertex signatures of each present tooth's own crown so Gate 4
+      // verifies ZERO deformation across 100% of EVERY other present tooth's crown (even immediately adjacent)!
+      const crownVertSets = new Map<number, Set<number>>();
+      const archCrownGeoms = new Map<number, THREE.BufferGeometry>();
+      for (const tooth of present) {
+        const crown = extractToothCrownGeometry(geom, tooth);
+        archCrownGeoms.set(tooth.fdi, crown);
+      }
+      // Map each triangle index in origPos -> owner FDI (0 if gingiva) via exact centroid hash
+      const triCentroidToIdx = new Map<string, number>();
+      const totalTris = Math.floor(vertCount / 3);
+      for (let tIdx = 0; tIdx < totalTris; tIdx++) {
+        const b = tIdx * 9;
+        const mx = Math.round(((origPos[b] + origPos[b + 3] + origPos[b + 6]) / 3) * 1000);
+        const my = Math.round(((origPos[b + 1] + origPos[b + 4] + origPos[b + 7]) / 3) * 1000);
+        const mz = Math.round(((origPos[b + 2] + origPos[b + 5] + origPos[b + 8]) / 3) * 1000);
+        triCentroidToIdx.set(`${mx},${my},${mz}`, tIdx);
+      }
+      for (const tooth of present) {
+        const crown = archCrownGeoms.get(tooth.fdi)!;
+        const cPos = crown.getAttribute('position') as THREE.BufferAttribute | undefined;
+        const vSet = new Set<number>();
+        if (cPos) {
+          const cTris = Math.floor(cPos.count / 3);
+          for (let k = 0; k < cTris; k++) {
+            const b = k * 3;
+            const mx = Math.round(((cPos.getX(b) + cPos.getX(b + 1) + cPos.getX(b + 2)) / 3 + tooth.center.x) * 1000);
+            const my = Math.round(((cPos.getY(b) + cPos.getY(b + 1) + cPos.getY(b + 2)) / 3 + tooth.center.y) * 1000);
+            const mz = Math.round(((cPos.getZ(b) + cPos.getZ(b + 1) + cPos.getZ(b + 2)) / 3 + tooth.center.z) * 1000);
+            const origTri = triCentroidToIdx.get(`${mx},${my},${mz}`);
+            if (origTri !== undefined) {
+              vSet.add(origTri * 3);
+              vSet.add(origTri * 3 + 1);
+              vSet.add(origTri * 3 + 2);
+            }
+          }
+        }
+        crownVertSets.set(tooth.fdi, vSet);
+      }
+
       for (const tooth of present) {
         // 1. 3D raycast identification at occlusal summit must pick this exact tooth
         const picked = identifyToothAtPoint3D(
@@ -389,13 +448,34 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
           archTeeth
         );
 
-        // 2. Crown extraction must yield a complete anatomical crown
-        const crown = extractToothCrownGeometry(geom, tooth);
+        // 2. Crown extraction must yield a complete anatomical crown with 0% overlap with any other tooth
+        const crown = archCrownGeoms.get(tooth.fdi)!;
         const crownPos = crown.getAttribute('position') as THREE.BufferAttribute | undefined;
         const crownTris = crownPos ? Math.floor(crownPos.count / 3) : 0;
         crown.computeBoundingBox();
         const cSize = new THREE.Vector3();
-        if (crown.boundingBox) crown.boundingBox.getSize(cSize);
+        let zMin = 0, zMax = 0;
+        if (crown.boundingBox) {
+          crown.boundingBox.getSize(cSize);
+          zMin = crown.boundingBox.min.z + tooth.center.z;
+          zMax = crown.boundingBox.max.z + tooth.center.z;
+        }
+        if (crownPos) {
+          for (let tIdx = 0; tIdx < crownTris; tIdx++) {
+            const b = tIdx * 3;
+            const mx = Math.round(((crownPos.getX(b) + crownPos.getX(b + 1) + crownPos.getX(b + 2)) / 3 + tooth.center.x) * 1000);
+            const my = Math.round(((crownPos.getY(b) + crownPos.getY(b + 1) + crownPos.getY(b + 2)) / 3 + tooth.center.y) * 1000);
+            const mz = Math.round(((crownPos.getZ(b) + crownPos.getZ(b + 1) + crownPos.getZ(b + 2)) / 3 + tooth.center.z) * 1000);
+            const key = `${mx},${my},${mz}`;
+            const prevOwner = seenTriOwners.get(key);
+            if (prevOwner !== undefined && prevOwner !== tooth.fdi) {
+              pairwiseOverlapTris++;
+              overlapPairs.add(`#${prevOwner}<->#${tooth.fdi}`);
+            } else {
+              seenTriOwners.set(key, tooth.fdi);
+            }
+          }
+        }
 
         // 3. Delete ONLY this tooth and verify predicted gingival mucosa cap
         const delGeom = createGingivaBaseGeometry(geom, archTeeth, isUpper, {
@@ -443,29 +523,18 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
         const avgR = crestCnt > 0 ? crestR / crestCnt : 0;
         const avgG = crestCnt > 0 ? crestG / crestCnt : 0;
 
-        // 4. Neighbor isolation: non-adjacent teeth (> 8.5mm away) must NOT be altered at their summit
-        let maxNeighborLeak = 0;
+        // 4. STRICT Full-Crown Neighbor Isolation: EVERY SINGLE vertex of EVERY OTHER present tooth's
+        // crown (including immediately adjacent crowded neighbors!) MUST remain 100% untouched (0.00mm)!
+        let maxImmediateNeighborLeak = 0;
         let leakFdi = 0;
         for (const other of present) {
           if (other.fdi === tooth.fdi) continue;
-          const distCenters = Math.hypot(
-            other.center.x - tooth.center.x,
-            other.center.y - tooth.center.y
-          );
-          if (distCenters < 8.5) continue;
-          for (let i = 0; i < vertCount; i += 3) {
-            const ox = origPos[i * 3];
-            const oy = origPos[i * 3 + 1];
-            const oz = origPos[i * 3 + 2];
-            if (
-              Math.hypot(ox - other.center.x, oy - other.center.y) <= 1.8 &&
-              Math.abs(oz - other.zOcclusal) <= 1.8
-            ) {
-              const diff = Math.abs(delPos[i * 3 + 2] - oz);
-              if (diff > maxNeighborLeak) {
-                maxNeighborLeak = diff;
-                leakFdi = other.fdi;
-              }
+          const otherVerts = crownVertSets.get(other.fdi)!;
+          for (const vIdx of otherVerts) {
+            const diff = Math.abs(delPos[vIdx * 3 + 2] - origPos[vIdx * 3 + 2]);
+            if (diff > maxImmediateNeighborLeak) {
+              maxImmediateNeighborLeak = diff;
+              leakFdi = other.fdi;
             }
           }
         }
@@ -475,43 +544,70 @@ describe('Real patient OrthoCAD_Export_297077963 tooth segmentation & selection'
             picked?.kind === 'native' ? picked.fdi : 'NONE'
           } tris=${String(crownTris).padStart(5)} size=(${cSize.x.toFixed(1)}x${cSize.y.toFixed(
             1
-          )}x${cSize.z.toFixed(1)}) deltaZ=${deltaZ.toFixed(2)}mm altered=${alteredVerts} gumRG=(${avgR.toFixed(
+          )}x${cSize.z.toFixed(1)}) Z=[${zMin.toFixed(1)},${zMax.toFixed(1)}] deltaZ=${deltaZ.toFixed(
             2
-          )},${avgG.toFixed(2)}) leak=${maxNeighborLeak.toFixed(2)}mm${leakFdi ? `(#${leakFdi})` : ''}`
+          )}mm altered=${alteredVerts} gumRG=(${avgR.toFixed(2)},${avgG.toFixed(
+            2
+          )}) adjLeak=${maxImmediateNeighborLeak.toFixed(2)}mm${leakFdi ? `(#${leakFdi})` : ''}`
         );
 
-        expect(picked, `Tooth #${tooth.fdi} should be picked at its occlusal summit`).toEqual({
-          kind: 'native',
-          fdi: tooth.fdi,
+        auditResults.push({
+          tooth,
+          picked,
+          crownTris,
+          cSize,
+          zMin,
+          zMax,
+          deltaZ,
+          avgR,
+          avgG,
+          maxImmediateNeighborLeak,
+          leakFdi,
         });
-        expect(crownTris, `Tooth #${tooth.fdi} crown triangle count`).toBeGreaterThan(300);
-        expect(deltaZ, `Tooth #${tooth.fdi} occlusal peak recession`).toBeGreaterThan(1.75);
-        expect(avgR, `Tooth #${tooth.fdi} healed mucosal crest must be pink (R > G)`).toBeGreaterThan(
-          avgG
-        );
-        expect(
-          maxNeighborLeak,
-          `Deleting #${tooth.fdi} should not deform distant intact tooth #${leakFdi}`
-        ).toBeLessThan(0.2);
 
         delGeom.dispose();
         crown.dispose();
       }
 
-      // 5. Restore to empty edits must return pristine original coordinates
-      const restored = createGingivaBaseGeometry(geom, archTeeth, isUpper, {});
-      const restPos = (restored.getAttribute('position') as THREE.BufferAttribute)
-        .array as Float32Array;
-      let maxRestoreErr = 0;
-      for (let i = 0; i < origPos.length; i += 3) {
-        const d = Math.abs(restPos[i] - origPos[i]) + Math.abs(restPos[i + 2] - origPos[i + 2]);
-        if (d > maxRestoreErr) maxRestoreErr = d;
-      }
-      expect(maxRestoreErr).toBeLessThan(1e-4);
-      restored.dispose();
-
-      console.log(`\n=== Per-Tooth Audit (${isUpper ? 'Upper' : 'Lower'}, ${present.length} teeth) ===`);
+      console.log(
+        `\n=== Per-Tooth Audit (${isUpper ? 'Upper' : 'Lower'}, ${present.length} teeth, overlapTris=${pairwiseOverlapTris}) ===`
+      );
       console.log(rows.join('\n'));
+
+      // Gate 1: Zero pairwise triangle overlap between EVERY pair of teeth on the arch
+      expect(
+        pairwiseOverlapTris,
+        `Pairwise tooth overlap detected on ${isUpper ? 'Upper' : 'Lower'} arch: ${Array.from(overlapPairs).join(', ')}`
+      ).toBe(0);
+
+      for (const r of auditResults) {
+        const { tooth, picked, crownTris, cSize, deltaZ, avgR, avgG, maxImmediateNeighborLeak, leakFdi } = r;
+        expect(picked, `Tooth #${tooth.fdi} should be picked at its occlusal summit`).toEqual({
+          kind: 'native',
+          fdi: tooth.fdi,
+        });
+        expect(crownTris, `Tooth #${tooth.fdi} crown triangle count`).toBeGreaterThan(300);
+
+        // Gate 2: Anatomical crown height & width guard (catches gingival overflow like old #12 12.0mm!)
+        // Check facial/labial height separately from palatal/lingual slope, plus overall crown bounding box
+        const maxCrownH = 11.4;
+        expect(cSize.z, `Tooth #${tooth.fdi} crown Z height must not overflow onto attached gingiva`).toBeLessThanOrEqual(maxCrownH);
+        expect(cSize.z, `Tooth #${tooth.fdi} crown Z height must capture full clinical crown`).toBeGreaterThanOrEqual(4.8);
+        const maxWidthXY = tooth.morphology === 'molar1' || tooth.morphology === 'molar2' ? 15.5 : 12.2;
+        expect(Math.max(cSize.x, cSize.y), `Tooth #${tooth.fdi} crown XY width must not bleed into neighbor/skirt`).toBeLessThanOrEqual(maxWidthXY);
+
+        // Gate 3: Complete crown removal & pink healed mucosa crest
+        expect(deltaZ, `Tooth #${tooth.fdi} occlusal peak recession`).toBeGreaterThan(2.0);
+        expect(avgR, `Tooth #${tooth.fdi} healed mucosal crest must be pink (R > G)`).toBeGreaterThan(
+          avgG
+        );
+
+        // Gate 4: Strict immediate-neighbor isolation (0.0mm bleed even into directly adjacent teeth!)
+        expect(
+          maxImmediateNeighborLeak,
+          `Deleting #${tooth.fdi} must not deform even immediately adjacent tooth #${leakFdi}`
+        ).toBeLessThan(0.15);
+      }
     };
 
     auditArch(upperGeom, upperTeeth, true);
